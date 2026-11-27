@@ -6,6 +6,8 @@ struct DeviceIcon: View {
     let kind: DeviceKind
     var isOnline = true
     var size: CGFloat = 28
+    /// Zařízení v Thread síti – v pravém dolním rohu dostane odznak.
+    var isThread = false
 
     var body: some View {
         ZStack {
@@ -17,8 +19,32 @@ struct DeviceIcon: View {
                 .foregroundStyle(.white)
         }
         .frame(width: size, height: size)
+        .overlay(alignment: .bottomTrailing) {
+            if isThread {
+                ThreadBadge(size: max(11, size * 0.42))
+                    .offset(x: size * 0.08, y: size * 0.08)
+            }
+        }
         .saturation(isOnline ? 1 : 0)
         .opacity(isOnline ? 1 : 0.55)
+    }
+}
+
+/// Odznak Thread zařízení – logo Thread (asset `ThreadLogo`, šablona: kruh s vyříznutým „t“).
+struct ThreadBadge: View {
+    static let color = Color(red: 0.16, green: 0.2, blue: 0.32)
+    var size: CGFloat = 14
+
+    var body: some View {
+        Image("ThreadLogo")
+            .resizable()
+            .renderingMode(.template)
+            .foregroundStyle(Self.color)
+            .frame(width: size, height: size)
+            // Bílý podklad prosvítá vyříznutým „t“ a dělá zároveň lem kolem odznaku.
+            .padding(max(1, size * 0.09))
+            .background(.white, in: Circle())
+            .help("Thread zařízení")
     }
 }
 

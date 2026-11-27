@@ -56,7 +56,7 @@ struct DeviceDetailView: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: 72)
+            DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: 72, isThread: device.isThread)
                 .shadow(color: device.kind.color.opacity(0.4), radius: 14, y: 4)
             TextField("Název", text: Binding(
                 get: { device.customName ?? "" },

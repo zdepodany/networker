@@ -39,7 +39,7 @@ struct DeviceListView: View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             TableColumn("Zařízení", value: \Device.displayName) { device in
                 HStack(spacing: 10) {
-                    DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: 28)
+                    DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: 28, isThread: device.isThread)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text(device.displayName).fontWeight(.medium)

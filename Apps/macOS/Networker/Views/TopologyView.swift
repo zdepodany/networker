@@ -359,7 +359,9 @@ private struct ConnectionsCanvas: View {
                         Gradient(colors: [parentKind.color.opacity(0.5), device.kind.color.opacity(isHighlighted ? 1 : 0.6)]),
                         startPoint: center, endPoint: point
                     )
-                    context.stroke(path, with: shading, lineWidth: isHighlighted ? 2.5 : 1.2)
+                    // Thread = rádiová mesh síť, ne Wi-Fi/kabel → čárkovaná čára.
+                    let dash: [CGFloat] = device.isThread ? [5, 4] : []
+                    context.stroke(path, with: shading, style: StrokeStyle(lineWidth: isHighlighted ? 2.5 : 1.2, lineCap: .round, dash: dash))
 
                     // „Pakety“ putující od routeru k zařízení.
                     let speed = 0.25 + Double(index % 5) * 0.04
@@ -395,7 +397,7 @@ private struct TopologyNode: View {
                     .stroke(device.kind.color, lineWidth: 2.5)
                     .frame(width: size + 10, height: size + 10)
             }
-            DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: size)
+            DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: size, isThread: device.isThread)
                 .shadow(color: device.isOnline ? device.kind.color.opacity(isHovered ? 0.6 : 0.3) : .clear, radius: isHovered ? 12 : 6, y: 2)
 
             if !device.isKnown {

@@ -41,7 +41,7 @@ struct MenuBarView: View {
                     Text("Nová zařízení").font(.caption.weight(.semibold)).foregroundStyle(.orange)
                     ForEach(unknown.prefix(4)) { device in
                         HStack(spacing: 8) {
-                            DeviceIcon(kind: device.kind, size: 20)
+                            DeviceIcon(kind: device.kind, size: 20, isThread: device.isThread)
                             Text(device.displayName).font(.callout).lineLimit(1)
                             Spacer()
                             Text(device.ipAddress).font(.caption).foregroundStyle(.secondary).monospacedDigit()
