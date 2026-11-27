@@ -37,6 +37,10 @@ public final class Device {
     /// Uživatel zařízení „zná“ (potvrdil ho) – nové neznámé zařízení se dá zvýraznit.
     public var isKnown: Bool
     public var notes: String
+    /// Ruční umístění na mapě – posun od středu (routeru) v násobcích poloměru mapy,
+    /// aby se rozložení přizpůsobilo velikosti okna. `nil` = automatické rozmístění.
+    public var mapOffsetX: Double? = nil
+    public var mapOffsetY: Double? = nil
 
     @Relationship(deleteRule: .cascade, inverse: \PresenceEvent.device)
     public var events: [PresenceEvent] = []
@@ -63,6 +67,18 @@ public final class Device {
     }
 
     public var isBehindExtender: Bool { extenderClientKey != nil }
+
+    /// Ruční pozice na mapě (posun od středu v násobcích poloměru), pokud ji uživatel nastavil.
+    public var mapOffset: CGPoint? {
+        get {
+            guard let mapOffsetX, let mapOffsetY else { return nil }
+            return CGPoint(x: mapOffsetX, y: mapOffsetY)
+        }
+        set {
+            mapOffsetX = newValue.map { Double($0.x) }
+            mapOffsetY = newValue.map { Double($0.y) }
+        }
+    }
 
     public var kind: DeviceKind {
         get { DeviceKind(rawValue: kindRaw) ?? .unknown }

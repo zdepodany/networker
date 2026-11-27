@@ -6,10 +6,13 @@ import SwiftUI
 /// (klienti extenderu), visí na něm; ostatní vedou rovnou k routeru.
 struct TopologyView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.modelContext) private var context
     let devices: [Device]
     @Binding var selection: Device.ID?
 
     @State private var hovered: Device.ID?
+    /// Právě přetahované zařízení – výchozí bod a posun kurzoru.
+    @State private var drag: DragState?
     @AppStorage("map.showOffline") private var showOffline = true
 
     private var router: Device? { devices.first { $0.isGateway } }
@@ -48,7 +51,10 @@ struct TopologyView: View {
         } else {
             GeometryReader { geometry in
                 let nodes = others
-                let layout = TopologyLayout(size: geometry.size, devices: nodes, parents: parents(of: nodes))
+                let layout = TopologyLayout(
+                    size: geometry.size, devices: nodes, parents: parents(of: nodes),
+                    dragged: drag.map { [$0.id: $0.position(in: geometry.size)] } ?? [:]
+                )
                 ZStack {
                     RadarBackground(center: layout.center, radius: layout.outerRadius)
 
@@ -76,6 +82,15 @@ struct TopologyView: View {
                             withAnimation(.snappy(duration: 0.15)) { hovered = inside ? device.id : (hovered == device.id ? nil : hovered) }
                         }
                         .onTapGesture { selection = device.id }
+                        .gesture(dragGesture(for: device, layout: layout, size: geometry.size))
+                        .contextMenu {
+                            if device.mapOffset != nil {
+                                Button("Vrátit na automatické místo", systemImage: "arrow.uturn.backward") {
+                                    withAnimation(.spring(duration: 0.5)) { device.mapOffset = nil }
+                                    try? context.save()
+                                }
+                            }
+                        }
                         .position(point)
                     }
 
@@ -85,19 +100,74 @@ struct TopologyView: View {
                 }
                 .animation(.spring(duration: 0.6, bounce: 0.2), value: nodes.map(\.id))
                 .contentShape(Rectangle())
+                // Tah se měří vůči celé mapě – lokální souřadnice uzlu se během tažení posouvají s ním.
+                .coordinateSpace(.named(Self.mapSpace))
                 .onTapGesture { selection = nil }
             }
             .overlay(alignment: .bottomLeading) { Legend(devices: others) }
             .overlay(alignment: .topTrailing) {
-                Toggle("Zobrazit offline", isOn: $showOffline)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .padding(10)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(14)
+                HStack(spacing: 8) {
+                    if devices.contains(where: { $0.mapOffset != nil }) {
+                        Button("Obnovit rozložení", systemImage: "circle.grid.cross") { resetLayout() }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .background(.regularMaterial, in: Capsule())
+                            .help("Vrátit všechna ručně přesunutá zařízení na automatická místa")
+                    }
+                    Toggle("Zobrazit offline", isOn: $showOffline)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .padding(10)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                .padding(14)
             }
             .background(.background)
         }
+    }
+
+    // MARK: - Ruční rozmístění
+
+    private static let mapSpace = "topologyMap"
+
+    private func dragGesture(for device: Device, layout: TopologyLayout, size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.mapSpace))
+            .onChanged { value in
+                withoutAnimation {
+                    if drag?.id != device.id {
+                        drag = DragState(id: device.id, origin: layout.position(of: device.id), translation: .zero)
+                    }
+                    drag?.translation = value.translation
+                }
+            }
+            .onEnded { value in
+                guard var final = drag, final.id == device.id else { return }
+                final.translation = value.translation
+                let point = final.position(in: size)
+                // Uložení i konec tahu v jedné transakci bez animace – uzel zůstane přesně tam, kde se pustil.
+                withoutAnimation {
+                    device.mapOffset = CGPoint(
+                        x: (point.x - layout.center.x) / layout.outerRadius,
+                        y: (point.y - layout.center.y) / layout.outerRadius
+                    )
+                    drag = nil
+                }
+                try? context.save()
+            }
+    }
+
+    private func withoutAnimation(_ body: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, body)
+    }
+
+    private func resetLayout() {
+        withAnimation(.spring(duration: 0.6, bounce: 0.2)) {
+            for device in devices where device.mapOffset != nil { device.mapOffset = nil }
+        }
+        try? context.save()
     }
 
     private var emptyState: some View {
@@ -118,6 +188,21 @@ struct TopologyView: View {
 
 // MARK: - Layout
 
+private struct DragState {
+    let id: Device.ID
+    let origin: CGPoint
+    var translation: CGSize
+
+    /// Aktuální pozice uzlu, oříznutá na plochu mapy.
+    func position(in size: CGSize) -> CGPoint {
+        let margin = TopologyLayout.nodeSize / 2 + 4
+        return CGPoint(
+            x: min(max(origin.x + translation.width, margin), max(margin, size.width - margin)),
+            y: min(max(origin.y + translation.height, margin), max(margin, size.height - margin))
+        )
+    }
+}
+
 struct TopologyLayout {
     let center: CGPoint
     let outerRadius: CGFloat
@@ -135,7 +220,8 @@ struct TopologyLayout {
         var slots: Int { max(members.count, hub == nil ? 0 : 1) }
     }
 
-    init(size: CGSize, devices: [Device], parents: [Device.ID: Device.ID]) {
+    /// - Parameter dragged: pozice zařízení, která uživatel právě táhne (mají přednost před vším).
+    init(size: CGSize, devices: [Device], parents: [Device.ID: Device.ID], dragged: [Device.ID: CGPoint] = [:]) {
         center = CGPoint(x: size.width / 2, y: size.height / 2)
         // Místo na popisky pod uzly.
         let radius = max(120, min(size.width / 2 - 80, size.height / 2 - 70))
@@ -188,6 +274,19 @@ struct TopologyLayout {
                 result[hub.id] = point(start + (angle - start - step) / 2, innerRadius)
             }
         }
+        // Ručně umístěná zařízení přepíšou automatickou pozici (uložený posun je relativní k poloměru,
+        // takže se rozložení škáluje s oknem). Ořízneme je na plochu, aby se po zmenšení okna neztratila.
+        let margin = Self.nodeSize / 2 + 4
+        for device in devices {
+            if let offset = device.mapOffset {
+                let p = CGPoint(x: origin.x + offset.x * radius, y: origin.y + offset.y * radius)
+                result[device.id] = CGPoint(
+                    x: min(max(p.x, margin), max(margin, size.width - margin)),
+                    y: min(max(p.y, margin), max(margin, size.height - margin))
+                )
+            }
+        }
+        result.merge(dragged) { _, new in new }
         positions = result
     }
 
