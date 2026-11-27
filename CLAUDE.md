@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Networker je osobní monitor domácí sítě pro macOS (později i iOS): mapa zařízení, jejich identifikace, historie připojení a monitoring internetu. Kód, komentáře, UI texty i commit zprávy jsou česky (commity ve stylu `Oblast: popis`, např. `Verze OS: Apple zařízení a Samsung TV`).
+
+## Příkazy
+
+```sh
+scripts/rebuild.sh                          # xcodegen + podepsaný Debug build + restart běžící appky (hlavní cesta)
+cd Packages/NetworkerCore && swift test     # testy jádra (Swift Testing, ne XCTest)
+swift test --filter ParsingTests            # jedna sada; konkrétní test: --filter "ParsingTests/ipv4RoundTrip"
+python3 -I scripts/update_device_data.py    # přegeneruje Resources/oui.tsv a apple-models.tsv
+```
+
+Ruční build: `xcodegen generate && xcodebuild -project Networker.xcodeproj -scheme Networker -derivedDataPath build/DerivedData -allowProvisioningUpdates build`, výsledek v `build/DerivedData/Build/Products/Debug/Networker.app`.
+
+- `Networker.xcodeproj` je generovaný a v `.gitignore` – nastavení targetu (Info.plist klíče, podepisování, `NSBonjourServices`) se mění v `project.yml`, nikdy v projektu.
+- `NSBonjourServices` v `project.yml` musí odpovídat `BonjourDiscovery.serviceTypes`; při přidání typu služby upravit obojí.
+- Swift 6 (strict concurrency), deployment target macOS 15 / iOS 18.
+
+## Oprávnění a ověřování skenů
+
+- Od macOS 27 systém bez entitlementu `com.apple.developer.networking.topology-observation` skrývá MAC adresy (prázdná ARP tabulka, rozhraní vrací `02:00:00:00:00:00`). Entitlement vyžaduje provisioning profil → automatické podepisování s týmem.
+- Oprávnění (lokální síť, topologie) se vážou k procesu podepsané appky; `swift test`, CLI binárky ani podprocesy je nemají. Chování skenování (MAC, výrobci, extendery) proto ověřovat jen ve spuštěné appce, ne v testech/CLI. Proto se ARP čte přímo přes `sysctl` (`ARPTable`), ne přes `/usr/sbin/arp`.
+- Povolení polohy je potřeba jen kvůli BSSID připojeného Wi-Fi AP (`LocationAuthorizer`, `WiFiScanner`).
+- `DNSServiceQueryRecord` v appce selže s -65555 (NoAuth) i s typem v `NSBonjourServices` – TXT záznamy `_device-info` se proto čtou přes `/usr/bin/dns-sd` subprocess (`Shell.run`).
+- Aplikace je bez sandboxu a bez hardened runtime (jen osobní použití).
+
+## Architektura
+
+Dvě části: Swift package `Packages/NetworkerCore` (veškerá logika, sdílená pro macOS/iOS) a tenká SwiftUI appka `Apps/macOS/Networker`.
+
+**Tok jednoho skenu:**
+1. `AppModel` (`@MainActor @Observable`) plánuje automatické skeny (každých 120 s + při změně sítě přes `NWPathMonitor`), drží `InternetMonitor` a `SpeedTester` a vlastní SwiftData `ModelContainer`.
+2. `NetworkScanner` (actor) orchestruje: souběžně ICMP ping sweep, Bonjour a SSDP/UPnP → pak čtení ARP, reverse DNS, detekce extenderů, výrobce podle OUI. Výsledek je `ScanResult` s hodnotovými `DiscoveredHost`. Velké sítě se skenují jen v /22 kolem vlastní adresy.
+3. `DeviceStore.apply` sloučí `ScanResult` do perzistentních `Device` / `PresenceEvent` (SwiftData) a vrátí `ApplySummary` (nová / online / offline zařízení → notifikace). Offline až po `offlineAfterMissedScans` vynechaných skenech.
+4. `DeviceClassifier` odvozuje `DeviceKind` z vendoru, Bonjour služeb, UPnP a hostname; `OSVersion` odhaduje verzi OS (TXT záznamy, verze AirPlay/Rapport, Samsung `ProductCap`).
+
+**Identita zařízení (důležité při změnách `DeviceStore`):**
+- Zařízení patří síti `networkKey` = MAC brány (dokud není známá, dočasně podsíť; záznamy se pak převedou).
+- Identita = MAC, bez MAC = IP. Záznam bez MAC na stejné IP se po zjištění MAC sloučí („ghost“) a smaže.
+- Jedna MAC na více IP = jedno zařízení (`otherIPAddresses`) – **kromě** extenderu: Wi-Fi repeater překládá MAC klientů na svou, takže klienti za ním mají identitu `extenderClientKey` = `MAC|IP` (při změně IP dohledání podle jména). Extender se detekuje přes `ExtenderDetector` (webové rozhraní), výsledky cachované v `NetworkScanner`.
+- Nové vlastnosti `@Model Device` přidávat s výchozí hodnotou (`= nil` / `= false`), aby prošla lehká migrace existujícího úložiště.
+
+**Ostatní stav:** historie latence jen v paměti (poslední hodina), historie testů rychlosti v UserDefaults (`speedtest.history`), důvěryhodné sítě a poslední `networkKey` v UserDefaults. Test rychlosti používá `speed.cloudflare.com` (`__down`/`__up`, max. 50 MB na požadavek).
+
+**Data:** `Resources/oui.tsv` (MAC prefix 6/7/9 hex znaků pro MA-L/MA-M/MA-S → výrobce, zdroj Wireshark `manuf`) a `apple-models.tsv` (model identifier → marketingový název). Ruční doplňky Apple modelů jsou v `APPLE_EXTRA` ve skriptu – soubory needitovat ručně.
+
+## Kontext
+
+- Router TP-Link Archer VR300 nemá použitelné API – vše se zjišťuje skenováním z Macu.
+- `BACKLOG.md` obsahuje rozpracované nápady, které je třeba před implementací ověřit na skutečném zařízení.
