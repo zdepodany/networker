@@ -63,6 +63,7 @@ public enum DeviceStore {
         }
 
         var touched: Set<UUID> = []
+        var seen: [Device] = []
 
         func upsert(_ host: DiscoveredHost, extraIPs: [IPv4]) {
             let mac = host.mac?.description
@@ -102,6 +103,7 @@ public enum DeviceStore {
         func markSeen(_ device: Device, ip: IPv4) { markSeen(device, address: ip.description) }
 
         func markSeen(_ device: Device, address: String) {
+            if !touched.contains(device.id) { seen.append(device) }
             if !device.isOnline {
                 device.isOnline = true
                 device.events.append(PresenceEvent(date: now, isOnline: true, ipAddress: address))
@@ -186,6 +188,26 @@ public enum DeviceStore {
         }
         for host in withoutMAC {
             upsert(host, extraIPs: [])
+        }
+
+        // Zařízení přešlo mezi extenderem a routerem: změnila se MAC (za extenderem je vidět jeho MAC)
+        // i IP, zůstalo jen jméno. Starý záznam sloučíme do nového, pokud je jméno v tomto skenu jedinečné.
+        var nameCounts: [String: Int] = [:]
+        for host in result.hosts {
+            if let name = host.suggestedName?.lowercased() { nameCounts[name, default: 0] += 1 }
+        }
+        for device in seen where !device.isGateway && !device.isThisDevice && device.kind != .extender {
+            guard let name = device.discoveredName?.lowercased(), nameCounts[name] == 1 else { continue }
+            let stale = existing.filter { candidate in
+                candidate !== device && !candidate.isDeleted && !touched.contains(candidate.id)
+                    && !candidate.isGateway && !candidate.isThisDevice && !candidate.isMatterNode && candidate.kind != .extender
+                    && candidate.discoveredName?.lowercased() == name
+                    && (candidate.isBehindExtender != device.isBehindExtender || candidate.macAddress == nil)
+            }
+            for candidate in stale {
+                merge(candidate, into: device)
+                summary.newDeviceIDs.removeAll { $0 == device.id }
+            }
         }
 
         // Thread zařízení patří do sítě jejího border routeru – víme kterého, jen když je síť jedna.
@@ -291,6 +313,23 @@ public enum DeviceStore {
     }
 
     static func clientKey(mac: String, ip: IPv4) -> String { "\(mac)|\(ip)" }
+
+    /// Převezme uživatelská data a historii ze staršího záznamu téhož zařízení a starý záznam smaže.
+    static func merge(_ old: Device, into device: Device) {
+        if device.customName == nil { device.customName = old.customName }
+        if device.notes.isEmpty { device.notes = old.notes }
+        if old.isKnown { device.isKnown = true }
+        if device.mapOffset == nil { device.mapOffset = old.mapOffset }
+        if old.kindIsManual, !device.kindIsManual {
+            device.kind = old.kind
+            device.kindIsManual = true
+        }
+        device.firstSeen = min(device.firstSeen, old.firstSeen)
+        let events = old.events
+        old.events = []
+        device.events.append(contentsOf: events)
+        old.modelContext?.delete(old)
+    }
 
     /// Uloží údaje z režimu párování – přepisuje jen to, co záznam obsahuje.
     static func applyMatterInfo(_ info: MatterCommissionable?, to device: Device) {

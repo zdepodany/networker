@@ -40,6 +40,45 @@ struct ExtenderTests {
         try context.fetch(FetchDescriptor<Device>()).filter { !$0.isGateway }.sorted { $0.ipSortKey < $1.ipSortKey }
     }
 
+    @Test func clientMovesFromExtenderToRouter() throws {
+        let context = try makeContext()
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        DeviceStore.apply(scan([
+            host("192.168.1.110", mac: extenderMAC, extender: true),
+            host("192.168.1.200", mac: extenderMAC, bonjourName: "MSL120-2196"),
+        ], at: t0), to: context)
+        let bulb = try #require(try devices(context).first { $0.isBehindExtender })
+        bulb.customName = "Žárovka Meross"
+
+        // Žárovka se připojí přímo k routeru: vlastní MAC, jiná IP, stejné jméno.
+        let summary = DeviceStore.apply(scan([
+            host("192.168.1.110", mac: extenderMAC, extender: true),
+            host("192.168.1.101", mac: MACAddress("c4:e7:ae:4f:21:96")!, bonjourName: "MSL120-2196"),
+        ], at: t0.addingTimeInterval(120)), to: context)
+        let bulbs = try devices(context).filter { $0.kind != .extender }
+        #expect(bulbs.count == 1)
+        #expect(bulbs.first?.customName == "Žárovka Meross")
+        #expect(bulbs.first?.macAddress == "c4:e7:ae:4f:21:96")
+        #expect(bulbs.first?.isBehindExtender == false)
+        #expect(bulbs.first?.events.count == 2)
+        #expect(summary.newDeviceIDs.isEmpty)
+    }
+
+    @Test func doesNotMergeAmbiguousNames() throws {
+        let context = try makeContext()
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        DeviceStore.apply(scan([
+            host("192.168.1.110", mac: extenderMAC, extender: true),
+            host("192.168.1.200", mac: extenderMAC, bonjourName: "Žárovka"),
+        ], at: t0), to: context)
+        DeviceStore.apply(scan([
+            host("192.168.1.110", mac: extenderMAC, extender: true),
+            host("192.168.1.101", mac: MACAddress("c4:e7:ae:4f:21:96")!, bonjourName: "Žárovka"),
+            host("192.168.1.102", mac: MACAddress("c4:e7:ae:4f:21:97")!, bonjourName: "Žárovka"),
+        ], at: t0.addingTimeInterval(120)), to: context)
+        #expect(try devices(context).filter { $0.kind != .extender }.count == 3)
+    }
+
     @Test func detectionMarkers() {
         #expect(ExtenderDetector.looksLikeExtender("<script src=\"/js/tplink-repeater.js\">"))
         #expect(ExtenderDetector.looksLikeExtender("RE305 Range Extender"))
