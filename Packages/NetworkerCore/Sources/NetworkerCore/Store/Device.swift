@@ -16,6 +16,14 @@ public final class Device {
     public var discoveredName: String?
     public var customName: String?
     public var modelIdentifier: String?
+    /// Verze OS (Apple). Hlášená z TXT záznamů, nebo odhad podle verze AirPlay/Rapport (`osVersionIsEstimate`).
+    public var osVersion: String? = nil
+    public var osVersionIsEstimate: Bool = false
+    /// Název systému, pokud ho zdroj určil (`Tizen`); jinak se odvodí z Apple modelu.
+    public var osName: String? = nil
+    /// Verze AirPlay (`srcvers`) a Rapport protokolu (`rpVr`) – podklad pro odhad verze OS.
+    public var airPlayVersion: String? = nil
+    public var rapportVersion: String? = nil
     public var kindRaw: String
     public var kindIsManual: Bool
     public var serviceTypes: [String]
@@ -111,6 +119,13 @@ public final class Device {
         if let upnpModel, !upnpModel.isEmpty { return upnpModel }
         guard let modelIdentifier else { return nil }
         return AppleModels.shared.name(for: modelIdentifier) ?? modelIdentifier
+    }
+
+    /// Verze systému do detailu, např. „tvOS 27.2.1“, „Tizen 9.0 (2025)“ nebo „≈ macOS 27“ (odhad).
+    public var osDescription: String? {
+        guard let osVersion else { return nil }
+        let platform = osName ?? AppleOSPlatform.name(modelIdentifier: modelIdentifier, kind: DeviceKind(rawValue: kindRaw))
+        return (osVersionIsEstimate ? "≈ " : "") + "\(platform) \(osVersion)"
     }
 
     /// Číselné řazení IP adres.

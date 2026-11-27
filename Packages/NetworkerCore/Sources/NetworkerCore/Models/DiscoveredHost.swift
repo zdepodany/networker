@@ -53,6 +53,56 @@ public struct DiscoveredHost: Hashable, Sendable, Identifiable {
         return upnp?.modelName
     }
 
+    /// Hlášená verze OS: přesná z `osvers`/`ov` (Apple TV, HomePod), hlavní verze macOS z `osxvers` (`_device-info`),
+    /// Tizen podle roku platformy (Samsung TV).
+    public var reportedOSVersion: OSVersion? {
+        if let tizen = upnp?.tizenVersion { return tizen }
+        for service in services {
+            for key in ["osvers", "ov"] {
+                if let value = service.txt[key]?.trimmingCharacters(in: .whitespaces), value.first?.isNumber == true {
+                    return OSVersion(version: value, isEstimate: false)
+                }
+            }
+        }
+        if let train = services.lazy.compactMap({ $0.txt["osxvers"].flatMap { Int($0) } }).first,
+           let version = OSVersion.macOSVersion(fromBuildTrain: train) {
+            return OSVersion(version: version, isEstimate: false)
+        }
+        return nil
+    }
+
+    /// Verze AirPlay (`srcvers` v `_airplay`, `vs` v `_raop`) – jen u Apple zařízení,
+    /// AirPlay přijímače jiných výrobců (Samsung, LG) mají vlastní číslování.
+    public var appleAirPlayVersion: String? {
+        for service in services {
+            let key: String
+            switch service.type {
+            case "_airplay._tcp": key = "srcvers"
+            case "_raop._tcp": key = "vs"
+            default: continue
+            }
+            guard service.txt["manufacturer"] == nil, service.txt["integrator"] == nil,
+                  let model = service.txt["model"] ?? service.txt["am"], Self.isAppleModelIdentifier(model),
+                  let value = service.txt[key], !value.isEmpty
+            else { continue }
+            return value
+        }
+        return nil
+    }
+
+    /// Verze Rapport protokolu (`rpVr` v `_companion-link`) – používá jen Apple.
+    public var rapportVersion: String? {
+        services.lazy
+            .filter { $0.type == "_companion-link._tcp" }
+            .compactMap { $0.txt["rpVr"] }
+            .first { !$0.isEmpty }
+    }
+
+    /// Apple model identifier má tvar `Název<číslo>,<číslo>` (`Mac15,3`, `AppleTV14,1`).
+    static func isAppleModelIdentifier(_ value: String) -> Bool {
+        value.wholeMatch(of: /[A-Za-z]+\d+,\d+/) != nil
+    }
+
     /// Kategorie příslušenství HomeKit (`ci` v TXT `_hap`), např. 17 = IP kamera.
     public var homeKitCategory: Int? {
         services.lazy

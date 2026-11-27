@@ -190,8 +190,26 @@ public enum DeviceStore {
             }
         }
 
+        refreshOSVersionEstimates(in: context)
         try? context.save()
         return summary
+    }
+
+    /// Doplní odhad verze OS zařízením, která ji nehlásí. Kalibruje se podle všech uložených zařízení
+    /// (napříč sítěmi), která verzi hlásí přesně – vztah verze AirPlay/Rapport k OS je všude stejný.
+    static func refreshOSVersionEstimates(in context: ModelContext) {
+        let devices = (try? context.fetch(FetchDescriptor<Device>())) ?? []
+        var estimator = AppleOSVersionEstimator()
+        for device in devices where !device.osVersionIsEstimate {
+            guard let version = device.osVersion else { continue }
+            estimator.learn(osVersion: version, airPlayVersion: device.airPlayVersion, rapportVersion: device.rapportVersion)
+        }
+        for device in devices where device.osVersion == nil || device.osVersionIsEstimate {
+            let estimate = estimator.estimate(airPlayVersion: device.airPlayVersion, rapportVersion: device.rapportVersion)
+            device.osVersion = estimate?.version
+            device.osVersionIsEstimate = estimate != nil
+            device.osName = nil
+        }
     }
 
     /// Opustili jsme síť (jiná Wi-Fi / bez připojení) – její zařízení už nevidíme, označíme je jako offline.
@@ -242,8 +260,16 @@ public enum DeviceStore {
         if let vendor = host.vendor { device.vendor = vendor }
         if let name = host.suggestedName { device.discoveredName = name }
         if let model = host.modelIdentifier { device.modelIdentifier = model }
+        if let version = host.appleAirPlayVersion { device.airPlayVersion = version }
+        if let version = host.rapportVersion { device.rapportVersion = version }
+        if let os = host.reportedOSVersion {
+            device.osVersion = os.version
+            device.osVersionIsEstimate = false
+            device.osName = os.platform
+        }
         if !host.services.isEmpty {
-            device.serviceTypes = Array(Set(host.services.map(\.type))).sorted()
+            // `_device-info` není skutečná služba, jen nosič TXT dat (model, verze macOS).
+            device.serviceTypes = Array(Set(host.services.map(\.type)).subtracting([BonjourDiscovery.deviceInfoType])).sorted()
             device.serviceNames = Array(Set(host.services.map(\.name))).sorted()
         }
         if let upnp = host.upnp {

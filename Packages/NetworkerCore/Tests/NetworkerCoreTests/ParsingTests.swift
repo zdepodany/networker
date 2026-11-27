@@ -130,6 +130,75 @@ struct ParsingTests {
         #expect(DeviceClassifier.classify(camera) == .camera)
     }
 
+    @Test func appleOSVersion() throws {
+        // Apple TV hlásí přesnou verzi.
+        var tv = DiscoveredHost(ip: try #require(IPv4("192.168.1.50")))
+        tv.services = [
+            BonjourService(name: "Obývák", type: "_airplay._tcp", txt: ["model": "AppleTV14,1", "srcvers": "1005.13.2", "osvers": "27.2.1"]),
+            BonjourService(name: "Obývák", type: "_companion-link._tcp", txt: ["rpVr": "715.2"]),
+        ]
+        #expect(tv.reportedOSVersion == OSVersion(version: "27.2.1", isEstimate: false))
+        #expect(tv.appleAirPlayVersion == "1005.13.2")
+        #expect(tv.rapportVersion == "715.2")
+
+        // Mac: `osxvers` je řada buildů (26 = build 26B131 = macOS 27).
+        var mac = DiscoveredHost(ip: try #require(IPv4("192.168.1.20")))
+        mac.services = [
+            BonjourService(name: "MacBook", type: "_airplay._tcp", txt: ["model": "Mac15,3", "srcvers": "1005.13.5"]),
+            BonjourService(name: "MacBook", type: BonjourDiscovery.deviceInfoType, txt: ["model": "Mac15,3", "osxvers": "26"]),
+        ]
+        #expect(mac.reportedOSVersion == OSVersion(version: "27", isEstimate: false))
+        #expect(OSVersion.macOSVersion(fromBuildTrain: 25) == "26")
+        #expect(OSVersion.macOSVersion(fromBuildTrain: 24) == "15")
+        #expect(OSVersion.macOSVersion(fromBuildTrain: 19) == "10.15")
+
+        // AirPlay přijímač jiného výrobce má vlastní `srcvers` – nesmí se brát jako Apple.
+        var samsung = DiscoveredHost(ip: try #require(IPv4("192.168.1.70")))
+        samsung.services = [BonjourService(name: "Samsung", type: "_airplay._tcp",
+                                           txt: ["model": "UCU7000", "manufacturer": "Samsung", "srcvers": "377.40.00"])]
+        #expect(samsung.appleAirPlayVersion == nil)
+        #expect(samsung.reportedOSVersion == nil)
+
+        // Odhad: neznámá verze se kalibruje podle zařízení s přesnou verzí ≥ 26.
+        var estimator = AppleOSVersionEstimator()
+        #expect(estimator.estimate(airPlayVersion: "1005.13.5", rapportVersion: nil) == OSVersion(version: "27", isEstimate: true))
+        #expect(estimator.estimate(airPlayVersion: nil, rapportVersion: "740.1") == nil)
+        estimator.learn(osVersion: "28.0", airPlayVersion: "1100.2", rapportVersion: "740.1")
+        #expect(estimator.estimate(airPlayVersion: nil, rapportVersion: "740.3")?.version == "28")
+        estimator.learn(osVersion: "18.5", airPlayVersion: "870.1", rapportVersion: "650.1")
+        #expect(estimator.estimate(airPlayVersion: "870.1", rapportVersion: nil) == nil)
+
+        #expect(AppleOSPlatform.name(modelIdentifier: "AppleTV14,1") == "tvOS")
+        #expect(AppleOSPlatform.name(modelIdentifier: "MacBookPro18,3") == "macOS")
+        #expect(AppleOSPlatform.name(modelIdentifier: nil, kind: .phone) == "iOS")
+
+        let dnssd = "15:56:19.520  Add  40000003       1  Mac._device-info._tcp.local. TXT    IN     34 bytes: 0D 6D 6F 64 65 6C 3D 4D 61 63 31 35 2C 33 0A 6F 73 78 76 65 72 73 3D 32 36 08 69 63 6F 6C 6F 72 3D 32"
+        #expect(BonjourDiscovery.parseDNSSDQueryOutput("DATE: ---\n" + dnssd) == ["model": "Mac15,3", "osxvers": "26", "icolor": "2"])
+        #expect(BonjourDiscovery.parseDNSSDQueryOutput("Timestamp A/R Flags") == nil)
+        #expect(BonjourDiscovery.parseTXT(Data([13] + Array("model=Mac15,3".utf8) + [10] + Array("osxvers=26".utf8)))
+                == ["model": "Mac15,3", "osxvers": "26"])
+    }
+
+    @Test func tizenVersion() throws {
+        let xml = """
+        <root><device><modelName>UE55CU7172UXXH</modelName>
+        <sec:ProductCap>Tizen,Y2025,WebURIPlayable,UHD_SCREEN,vdProductType=TV</sec:ProductCap></device></root>
+        """
+        let description = SSDPDiscovery.parseDescription(xml)
+        #expect(description.tizenVersion == OSVersion(version: "9.0 (2025)", isEstimate: false, platform: "Tizen"))
+
+        var tv = DiscoveredHost(ip: try #require(IPv4("192.168.1.119")))
+        var info = UPnPInfo(friendlyName: "Samsung CU7172 55")
+        info.merge(description)
+        tv.upnp = info
+        #expect(tv.upnp?.friendlyName == "Samsung CU7172 55")
+        #expect(tv.upnp?.modelName == "UE55CU7172UXXH")
+        #expect(tv.reportedOSVersion?.platform == "Tizen")
+
+        #expect(UPnPInfo(productCap: "Tizen,Y2031").tizenVersion?.version == "(platforma 2031)")
+        #expect(UPnPInfo(productCap: "Y2025,UHD_SCREEN").tizenVersion == nil)
+    }
+
     @Test func classification() throws {
         var host = DiscoveredHost(ip: try #require(IPv4("192.168.1.50")))
         host.services = [BonjourService(name: "Obývák", type: "_airplay._tcp", txt: ["model": "AppleTV11,1"])]
@@ -161,5 +230,28 @@ struct LiveScanTests {
             print("\(host.ip.description.padding(toLength: 15, withPad: " ", startingAt: 0)) \((host.mac?.description ?? "-").padding(toLength: 17, withPad: " ", startingAt: 0)) \(latency.padding(toLength: 9, withPad: " ", startingAt: 0)) \(DeviceClassifier.classify(host).label.padding(toLength: 16, withPad: " ", startingAt: 0)) \(host.suggestedName ?? "") | \(host.vendor ?? "") | \(host.services.map(\.type).joined(separator: ","))")
         }
         #expect(!result.hosts.isEmpty)
+    }
+}
+
+@Suite("LiveBonjourOS", .enabled(if: ProcessInfo.processInfo.environment["NETWORKER_LIVE"] == "1"))
+struct LiveBonjourOSTests {
+    @Test func osVersions() async {
+        let found = await BonjourDiscovery.discover()
+        for (ip, services) in found {
+            var host = DiscoveredHost(ip: ip)
+            host.services = services
+            if host.reportedOSVersion != nil || host.appleAirPlayVersion != nil || host.rapportVersion != nil {
+                print("OS \(ip) \(host.suggestedName ?? "-"): \(host.reportedOSVersion.map { $0.version } ?? "-") airplay=\(host.appleAirPlayVersion ?? "-") rapport=\(host.rapportVersion ?? "-")")
+            }
+        }
+    }
+}
+
+@Suite("LiveSSDPOS", .enabled(if: ProcessInfo.processInfo.environment["NETWORKER_LIVE"] == "1"))
+struct LiveSSDPOSTests {
+    @Test func tizen() async {
+        for (ip, info) in await SSDPDiscovery.discover() {
+            print("UPNP \(ip) \(info.friendlyName ?? "-") model=\(info.modelName ?? "-") os=\(info.tizenVersion?.version ?? "-")")
+        }
     }
 }

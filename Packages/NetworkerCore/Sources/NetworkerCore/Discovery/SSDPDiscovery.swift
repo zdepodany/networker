@@ -8,6 +8,34 @@ public struct UPnPInfo: Hashable, Sendable, Codable {
     public var manufacturer: String?
     public var modelName: String?
     public var deviceType: String?
+    /// Samsung `sec:ProductCap`, např. `Tizen,Y2025,UHD_SCREEN,…`.
+    public var productCap: String?
+
+    /// Verze OS Samsung TV podle roku platformy v `ProductCap` (`Tizen,Y2025` → Tizen 9.0).
+    /// Rok je verze softwaru, ne výroby – TV z roku 2023 po aktualizaci One UI hlásí Y2025.
+    public var tizenVersion: OSVersion? {
+        guard let productCap else { return nil }
+        let parts = productCap.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.contains("Tizen") else { return nil }
+        guard let year = parts.lazy.compactMap({ $0.hasPrefix("Y") ? Int($0.dropFirst()) : nil }).first else {
+            return nil
+        }
+        let versions = [2015: "2.3", 2016: "2.4", 2017: "3.0", 2018: "4.0", 2019: "5.0", 2020: "5.5",
+                        2021: "6.0", 2022: "6.5", 2023: "7.0", 2024: "8.0", 2025: "9.0"]
+        let version = versions[year].map { "\($0) (\(year))" } ?? "(platforma \(year))"
+        return OSVersion(version: version, isEstimate: false, platform: "Tizen")
+    }
+}
+
+extension UPnPInfo {
+    /// Doplní chybějící údaje z dalšího popisu stejného zařízení.
+    mutating func merge(_ other: UPnPInfo) {
+        friendlyName = friendlyName ?? other.friendlyName
+        manufacturer = manufacturer ?? other.manufacturer
+        modelName = modelName ?? other.modelName
+        deviceType = deviceType ?? other.deviceType
+        productCap = productCap ?? other.productCap
+    }
 }
 
 public enum SSDPDiscovery {
@@ -18,18 +46,17 @@ public enum SSDPDiscovery {
             }
         }
 
-        // Pro každé zařízení stáhneme popis (description.xml) – stačí jeden LOCATION na IP.
+        // Pro každé zařízení stáhneme popisy (description.xml). Zařízení jich může mít víc
+        // (Samsung TV: hlavní, DMR, RCR) a některé údaje jsou jen v jednom – sloučíme je, první má přednost.
         return await withTaskGroup(of: (IPv4, UPnPInfo).self) { group in
             for (ip, response) in responses {
                 group.addTask {
                     var info = UPnPInfo(server: response.server)
-                    if let location = response.location, let url = URL(string: location),
-                       url.scheme == "http", url.host == ip.description,
-                       let description = await fetchDescription(url) {
-                        info.friendlyName = description.friendlyName
-                        info.manufacturer = description.manufacturer
-                        info.modelName = description.modelName
-                        info.deviceType = description.deviceType
+                    for location in response.locations.prefix(maxDescriptionsPerHost) {
+                        guard let url = URL(string: location), url.scheme == "http", url.host == ip.description,
+                              let description = await fetchDescription(url)
+                        else { continue }
+                        info.merge(description)
                     }
                     return (ip, info)
                 }
@@ -40,8 +67,11 @@ public enum SSDPDiscovery {
         }
     }
 
+    static let maxDescriptionsPerHost = 4
+
     struct Response {
-        var location: String?
+        /// Všechny LOCATION v pořadí příchodu, bez duplicit.
+        var locations: [String] = []
         var server: String?
     }
 
@@ -102,8 +132,9 @@ public enum SSDPDiscovery {
             let ip = IPv4(inAddr: from.sin_addr)
             let headers = parseHeaders(String(decoding: buffer[0..<count], as: UTF8.self))
             var response = responses[ip] ?? Response()
-            // Preferujeme LOCATION root zařízení, ale vezmeme první, co přijde.
-            response.location = response.location ?? headers["location"]
+            if let location = headers["location"], !response.locations.contains(location) {
+                response.locations.append(location)
+            }
             response.server = response.server ?? headers["server"]
             responses[ip] = response
         }
@@ -140,7 +171,8 @@ public enum SSDPDiscovery {
             friendlyName: value("friendlyName"),
             manufacturer: value("manufacturer"),
             modelName: value("modelName"),
-            deviceType: value("deviceType")
+            deviceType: value("deviceType"),
+            productCap: value("sec:ProductCap")
         )
     }
 }

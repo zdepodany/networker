@@ -21,6 +21,55 @@ public enum BonjourDiscovery {
         "_http._tcp", "_https._tcp", "_workstation._tcp", "_adisk._tcp", "_airport._tcp",
     ]
 
+    /// Pseudo-služba s TXT záznamem `_device-info` (model, `osxvers`) – neprochází se, dotazuje se na jméno.
+    public static let deviceInfoType = "_device-info._tcp"
+    /// Služby, ke kterým Apple zařízení publikují `_device-info` pod stejným jménem.
+    static let deviceInfoSourceTypes: Set<String> = [
+        "_airplay._tcp", "_companion-link._tcp", "_smb._tcp", "_afpovertcp._tcp", "_rfb._tcp", "_ssh._tcp", "_sftp-ssh._tcp", "_adisk._tcp",
+    ]
+
+    /// Rozparsuje TXT rdata (řetězce s délkovým prefixem, `klíč=hodnota`).
+    static func parseTXT(_ data: Data) -> [String: String] {
+        var result: [String: String] = [:]
+        let bytes = [UInt8](data)
+        var index = 0
+        while index < bytes.count {
+            let length = Int(bytes[index])
+            index += 1
+            guard length > 0, index + length <= bytes.count else { break }
+            let entry = String(decoding: bytes[index..<index + length], as: UTF8.self)
+            index += length
+            if let eq = entry.firstIndex(of: "=") {
+                result[String(entry[..<eq])] = String(entry[entry.index(after: eq)...])
+            }
+        }
+        return result
+    }
+
+    /// Najde TXT bajty ve výstupu `dns-sd -Q … TXT` („… 34 bytes: 0D 6D 6F …“).
+    static func parseDNSSDQueryOutput(_ output: String) -> [String: String]? {
+        for line in output.split(separator: "\n") {
+            guard let range = line.range(of: "bytes: ") else { continue }
+            let bytes = line[range.upperBound...].split(separator: " ").compactMap { UInt8($0, radix: 16) }
+            let txt = parseTXT(Data(bytes))
+            if !txt.isEmpty { return txt }
+        }
+        return nil
+    }
+
+    /// `_device-info._tcp` se neinzeruje přes PTR (nedá se procházet), je to jen TXT záznam k jménu instance.
+    /// Přímý `DNSServiceQueryRecord` ale aplikaci na macOS 27 Local Network Privacy odmítne (`kDNSServiceErr_NoAuth`,
+    /// i s typem v `NSBonjourServices`), proto se ptáme přes systémový `dns-sd`.
+    static func queryDeviceInfo(name: String) async -> [String: String]? {
+        #if os(macOS)
+        let escaped = name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: ".", with: "\\.")
+        let output = try? await Shell.run("/usr/bin/dns-sd", ["-Q", "\(escaped).\(deviceInfoType).local.", "TXT"], timeout: 2)
+        return output.flatMap(parseDNSSDQueryOutput)
+        #else
+        return nil
+        #endif
+    }
+
     public static func discover(duration: Duration = .seconds(4)) async -> [IPv4: [BonjourService]] {
         let session = Session()
         session.start(types: serviceTypes)
@@ -35,6 +84,8 @@ public enum BonjourDiscovery {
         private var connections: [NWConnection] = []
         private var seen: Set<String> = []
         private var results: [IPv4: Set<BonjourService>] = [:]
+        /// Dotazy na `<jméno>._device-info._tcp` (model, `osxvers`) podle jména instance – běží souběžně s procházením.
+        private var deviceInfoTasks: [String: Task<[String: String]?, Never>] = [:]
 
         func start(types: [String]) {
             queue.async { [self] in
@@ -51,15 +102,27 @@ public enum BonjourDiscovery {
         }
 
         func finish() async -> [IPv4: [BonjourService]] {
-            await withCheckedContinuation { continuation in
+            let (found, tasks) = await withCheckedContinuation { continuation in
                 queue.async { [self] in
                     browsers.forEach { $0.cancel() }
                     connections.forEach { $0.cancel() }
                     browsers.removeAll()
                     connections.removeAll()
-                    continuation.resume(returning: results.mapValues { Array($0) })
+                    continuation.resume(returning: (results, deviceInfoTasks))
                 }
             }
+            var deviceInfo: [String: [String: String]] = [:]
+            for (name, task) in tasks {
+                if let txt = await task.value { deviceInfo[name] = txt }
+            }
+            var merged = found
+            for (ip, services) in found {
+                for service in services {
+                    guard let txt = deviceInfo[service.name] else { continue }
+                    merged[ip]?.insert(BonjourService(name: service.name, type: BonjourDiscovery.deviceInfoType, txt: txt))
+                }
+            }
+            return merged.mapValues { Array($0) }
         }
 
         private func handle(_ result: NWBrowser.Result) {
@@ -74,6 +137,9 @@ public enum BonjourDiscovery {
             }
             let service = BonjourService(name: name, type: normalizedType, txt: txt)
             resolve(result.endpoint, service: service)
+            if BonjourDiscovery.deviceInfoSourceTypes.contains(normalizedType), deviceInfoTasks[name] == nil {
+                deviceInfoTasks[name] = Task { await BonjourDiscovery.queryDeviceInfo(name: name) }
+            }
         }
 
         /// Spojení se otevře jen kvůli resolvování – po získání adresy ho hned zavřeme.

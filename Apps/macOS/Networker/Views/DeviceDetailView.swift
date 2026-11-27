@@ -181,6 +181,12 @@ struct DeviceDetailView: View {
             if let identifier = device.modelIdentifier, identifier != device.modelDescription {
                 DetailRow("Identifikátor", identifier)
             }
+            if let os = device.osDescription {
+                DetailRow("Systém", os)
+                    .help(device.osVersionIsEstimate
+                          ? "Odhad podle verze AirPlay/Rapport – zařízení verzi systému přímo nehlásí."
+                          : "Verze hlášená zařízením (Bonjour / UPnP).")
+            }
             if let server = device.upnpServer { DetailRow("UPnP server", server) }
             DetailRow("Poprvé viděno", device.firstSeen.formatted(date: .abbreviated, time: .shortened))
             Toggle("Známé zařízení", isOn: $device.isKnown)
