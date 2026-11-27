@@ -6,14 +6,19 @@ enum SidebarSection: String, Hashable, CaseIterable, Identifiable {
     case map
     case devices
     case internet
+    case speed
 
     var id: String { rawValue }
+
+    /// Sekce pracující se zařízeními (mají inspektor s detailem).
+    var showsDevices: Bool { self == .map || self == .devices }
 
     var title: String {
         switch self {
         case .map: "Mapa sítě"
         case .devices: "Zařízení"
         case .internet: "Internet"
+        case .speed: "Rychlost"
         }
     }
 
@@ -22,6 +27,7 @@ enum SidebarSection: String, Hashable, CaseIterable, Identifiable {
         case .map: "point.3.connected.trianglepath.dotted"
         case .devices: "list.bullet.rectangle"
         case .internet: "globe"
+        case .speed: "speedometer"
         }
     }
 }
@@ -57,6 +63,8 @@ struct ContentView: View {
                     DeviceListView(devices: devices, selection: $selectedDeviceID)
                 case .internet:
                     InternetView()
+                case .speed:
+                    SpeedTestView()
                 }
             }
             .overlay(alignment: .top) {
@@ -94,7 +102,7 @@ struct ContentView: View {
                 .disabled(model.isScanning)
                 .help("Znovu prohledat síť (⌘R)")
 
-                if section != .internet {
+                if section.showsDevices {
                     Button {
                         showInspector.toggle()
                     } label: {
@@ -108,7 +116,7 @@ struct ContentView: View {
             if newValue != nil { showInspector = true }
         }
         .onChange(of: section) { _, newValue in
-            if newValue == .internet { showInspector = false }
+            if !newValue.showsDevices { showInspector = false }
         }
     }
 
@@ -143,7 +151,7 @@ private struct Sidebar: View {
     private func badge(for item: SidebarSection) -> Int {
         switch item {
         case .devices: devices.filter { $0.isOnline }.count
-        case .map, .internet: 0
+        case .map, .internet, .speed: 0
         }
     }
 }

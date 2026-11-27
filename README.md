@@ -10,7 +10,7 @@ Packages/NetworkerCore/          # sdílené jádro (macOS + iOS)
   Discovery/                     # ICMP ping sweep, ARP (sysctl), Bonjour, SSDP/UPnP, OUI výrobci
   Models/                        # DiscoveredHost, DeviceKind, DeviceClassifier
   Store/                         # SwiftData modely (Device, PresenceEvent) + slučování skenů
-  Monitoring/                    # InternetMonitor – latence, ztrátovost, výpadky
+  Monitoring/                    # InternetMonitor – latence, ztrátovost, výpadky; SpeedTester – měření rychlosti (Cloudflare)
   Resources/oui.tsv              # IEEE MA-L registr (MAC prefix → výrobce)
 Apps/macOS/Networker/            # SwiftUI aplikace (mapa, seznam, detail, internet, menu bar)
 ```
@@ -38,3 +38,4 @@ Testy jádra: `cd Packages/NetworkerCore && swift test`
 - Aplikace je bez sandboxu, jen pro osobní použití.
 - Router TP-Link Archer VR300 nemá použitelné API – vše se zjišťuje skenováním z Macu.
 - Historie latence je zatím jen v paměti (poslední hodina), zařízení a historie připojení jsou ve SwiftData.
+- Test rychlosti používá `speed.cloudflare.com` (`__down` / `__up`, max. 50 MB na požadavek); historie měření je v UserDefaults (`speedtest.history`).

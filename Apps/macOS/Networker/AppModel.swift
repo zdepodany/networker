@@ -11,6 +11,7 @@ import UserNotifications
 final class AppModel {
     let container: ModelContainer
     let monitor = InternetMonitor()
+    let speedTester = SpeedTester()
 
     private(set) var isScanning = false
     private(set) var scanPhase: ScanPhase?
