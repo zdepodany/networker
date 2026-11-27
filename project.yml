@@ -1,0 +1,86 @@
+# Xcode projekt se generuje z tohoto souboru: `xcodegen generate`
+name: Networker
+options:
+  bundleIdPrefix: dev.networker
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: cs
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: QXPR3K97XX
+
+packages:
+  NetworkerCore:
+    path: Packages/NetworkerCore
+
+targets:
+  Networker:
+    type: application
+    platform: macOS
+    sources:
+      - Apps/macOS/Networker
+    dependencies:
+      - package: NetworkerCore
+    info:
+      path: Apps/macOS/Networker/Info.plist
+      properties:
+        CFBundleDisplayName: Networker
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHumanReadableCopyright: ""
+        # Polohu nečteme – macOS bez tohoto povolení skrývá identifikátor Wi-Fi access pointu (BSSID).
+        NSLocationWhenInUseUsageDescription: Networker potřebuje povolení polohy, aby zjistil, ke kterému Wi-Fi access pointu je Mac připojený. Polohu samotnou nečte ani neukládá.
+        NSLocationUsageDescription: Networker potřebuje povolení polohy, aby zjistil, ke kterému Wi-Fi access pointu je Mac připojený. Polohu samotnou nečte ani neukládá.
+        NSLocalNetworkUsageDescription: Networker prohledává tvou domácí síť, aby ti ukázal připojená zařízení a stav připojení.
+        # Musí odpovídat BonjourDiscovery.serviceTypes v NetworkerCore.
+        NSBonjourServices:
+          - _airplay._tcp
+          - _raop._tcp
+          - _companion-link._tcp
+          - _apple-mobdev2._tcp
+          - _hap._tcp
+          - _hap._udp
+          - _matter._tcp
+          - _meshcop._udp
+          - _sleep-proxy._udp
+          - _googlecast._tcp
+          - _spotify-connect._tcp
+          - _sonos._tcp
+          - _amzn-wplay._tcp
+          - _androidtvremote2._tcp
+          - _ipp._tcp
+          - _ipps._tcp
+          - _printer._tcp
+          - _pdl-datastream._tcp
+          - _scanner._tcp
+          - _uscan._tcp
+          - _smb._tcp
+          - _afpovertcp._tcp
+          - _nfs._tcp
+          - _ssh._tcp
+          - _sftp-ssh._tcp
+          - _rfb._tcp
+          - _http._tcp
+          - _https._tcp
+          - _workstation._tcp
+          - _adisk._tcp
+          - _airport._tcp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.networker.mac
+        PRODUCT_NAME: Networker
+        # Jen pro osobní použití: bez sandboxu, podepsáno vývojovým certifikátem
+        # (stabilní podpis = macOS si pamatuje povolení „Lokální síť“ mezi buildy).
+        # Entitlement Network Topology Observation vyžaduje provisioning profil → automatické podepisování.
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        CODE_SIGN_ENTITLEMENTS: Apps/macOS/Networker/Networker.entitlements
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        COMBINE_HIDPI_IMAGES: YES

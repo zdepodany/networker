@@ -1,0 +1,439 @@
+import NetworkerCore
+import SwiftUI
+
+/// Radiální mapa sítě ve vrstvách: router uprostřed, kolem něj síťové prvky (AP, switche, extendery)
+/// a na vnějším okruhu koncová zařízení. Zařízení, u kterých víme, přes který prvek jsou připojená
+/// (klienti extenderu), visí na něm; ostatní vedou rovnou k routeru.
+struct TopologyView: View {
+    @Environment(AppModel.self) private var model
+    let devices: [Device]
+    @Binding var selection: Device.ID?
+
+    @State private var hovered: Device.ID?
+    @AppStorage("map.showOffline") private var showOffline = true
+
+    private var router: Device? { devices.first { $0.isGateway } }
+
+    private var others: [Device] {
+        devices
+            .filter { !$0.isGateway && (showOffline || $0.isOnline) }
+            .sorted { lhs, rhs in
+                if lhs.kind.sortOrder != rhs.kind.sortOrder { return lhs.kind.sortOrder < rhs.kind.sortOrder }
+                return lhs.ipSortKey < rhs.ipSortKey
+            }
+    }
+
+    /// Rodič zařízení na mapě (ID prvku, přes který je připojené). Chybí = router.
+    private func parents(of nodes: [Device]) -> [Device.ID: Device.ID] {
+        var extenderByMAC: [String: Device.ID] = [:]
+        for device in nodes where device.kind == .extender && !device.isBehindExtender {
+            if let mac = device.macAddress { extenderByMAC[mac] = device.id }
+        }
+        var result: [Device.ID: Device.ID] = [:]
+        for device in nodes where device.isBehindExtender {
+            if let mac = device.macAddress, let parent = extenderByMAC[mac] { result[device.id] = parent }
+        }
+        // Tento Mac visí na access pointu, ke kterému je připojený přes Wi-Fi.
+        if let apID = model.connectedAPDeviceID,
+           let ap = nodes.first(where: { $0.id == apID }), !ap.isGateway,
+           let me = nodes.first(where: \.isThisDevice) {
+            result[me.id] = apID
+        }
+        return result
+    }
+
+    var body: some View {
+        if devices.isEmpty {
+            emptyState
+        } else {
+            GeometryReader { geometry in
+                let nodes = others
+                let layout = TopologyLayout(size: geometry.size, devices: nodes, parents: parents(of: nodes))
+                ZStack {
+                    RadarBackground(center: layout.center, radius: layout.outerRadius)
+
+                    TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
+                        ConnectionsCanvas(
+                            layout: layout,
+                            devices: nodes,
+                            highlighted: hovered ?? selection,
+                            time: timeline.date.timeIntervalSinceReferenceDate
+                        )
+                    }
+
+                    ForEach(nodes) { device in
+                        let point = layout.position(of: device.id)
+                        TopologyNode(
+                            device: device,
+                            isSelected: selection == device.id,
+                            isHovered: hovered == device.id,
+                            // Popisek dáme na vnější stranu, aby ho nekřížila spojnice z routeru.
+                            labelAbove: point.y < layout.center.y - 1
+                        )
+                        // Gesta musí být PŘED .position – ten roztáhne pohled přes celou mapu
+                        // a hover/tap by pak reagoval kdekoli.
+                        .onHover { inside in
+                            withAnimation(.snappy(duration: 0.15)) { hovered = inside ? device.id : (hovered == device.id ? nil : hovered) }
+                        }
+                        .onTapGesture { selection = device.id }
+                        .position(point)
+                    }
+
+                    RouterNode(router: router, isSelected: selection == router?.id)
+                        .onTapGesture { selection = router?.id }
+                        .position(layout.center)
+                }
+                .animation(.spring(duration: 0.6, bounce: 0.2), value: nodes.map(\.id))
+                .contentShape(Rectangle())
+                .onTapGesture { selection = nil }
+            }
+            .overlay(alignment: .bottomLeading) { Legend(devices: others) }
+            .overlay(alignment: .topTrailing) {
+                Toggle("Zobrazit offline", isOn: $showOffline)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .padding(10)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(14)
+            }
+            .background(.background)
+        }
+    }
+
+    private var emptyState: some View {
+        ContentUnavailableView {
+            Label(model.isScanning ? "Prohledávám síť…" : "Zatím žádná zařízení", systemImage: "point.3.connected.trianglepath.dotted")
+        } description: {
+            Text("Networker projde celou lokální síť a zobrazí všechno, co v ní najde.")
+        } actions: {
+            if model.isScanning {
+                ProgressView()
+            } else {
+                Button("Skenovat síť") { Task { await model.scan() } }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+}
+
+// MARK: - Layout
+
+struct TopologyLayout {
+    let center: CGPoint
+    let outerRadius: CGFloat
+    let innerRadius: CGFloat
+    private let positions: [Device.ID: CGPoint]
+    private let parentOf: [Device.ID: Device.ID]
+
+    static let nodeSize: CGFloat = 46
+
+    /// Skupina zařízení vedle sebe na vnějším okruhu. U síťového prvku jsou to jeho klienti
+    /// a prvek sám leží ve vnitřní vrstvě uprostřed jejich výseče.
+    private struct Group {
+        var hub: Device?
+        var members: [Device]
+        var slots: Int { max(members.count, hub == nil ? 0 : 1) }
+    }
+
+    init(size: CGSize, devices: [Device], parents: [Device.ID: Device.ID]) {
+        center = CGPoint(x: size.width / 2, y: size.height / 2)
+        // Místo na popisky pod uzly.
+        let radius = max(120, min(size.width / 2 - 80, size.height / 2 - 70))
+        outerRadius = radius
+        innerRadius = radius * 0.42
+        parentOf = parents
+
+        let hubs = devices.filter { $0.kind.isInfrastructure && parents[$0.id] == nil }
+        let hubIDs = Set(hubs.map(\.id))
+        var groups: [Group] = hubs.map { hub in
+            Group(hub: hub, members: devices.filter { parents[$0.id] == hub.id })
+        }
+        // Zbytek koncových zařízení seskupíme podle typu jako dřív.
+        let leaves = devices.filter { !hubIDs.contains($0.id) && parents[$0.id] == nil }
+        for device in leaves {
+            if let last = groups.last, last.hub == nil, last.members.last?.kind == device.kind {
+                groups[groups.count - 1].members.append(device)
+            } else {
+                groups.append(Group(hub: nil, members: [device]))
+            }
+        }
+
+        // Mezi skupinami necháme mezeru, aby bylo vidět seskupení.
+        let groupGap = 0.8
+        let totalSlots = groups.reduce(0) { $0 + $1.slots }
+        let units = Double(totalSlots) + groupGap * Double(groups.count > 1 ? groups.count : 0)
+        let step = units > 0 ? 2 * Double.pi / units : 0
+        // Při větším počtu zařízení střídáme dva prstence, ať se popisky nepřekrývají.
+        let staggered = devices.count - hubs.count > 14
+
+        var result: [Device.ID: CGPoint] = [:]
+        let origin = CGPoint(x: size.width / 2, y: size.height / 2)
+        func point(_ angle: Double, _ r: CGFloat) -> CGPoint {
+            CGPoint(x: origin.x + CGFloat(cos(angle)) * r, y: origin.y + CGFloat(sin(angle)) * r)
+        }
+        var angle = -Double.pi / 2 + step / 2
+        var outerIndex = 0
+        for (index, group) in groups.enumerated() {
+            if index > 0 { angle += step * groupGap }
+            let start = angle
+            for member in group.members {
+                let r = staggered && outerIndex.isMultiple(of: 2) ? radius * 0.74 : radius
+                result[member.id] = point(angle, r)
+                angle += step
+                outerIndex += 1
+            }
+            if let hub = group.hub {
+                if group.members.isEmpty { angle += step }
+                // Prvek doprostřed výseče svých klientů.
+                result[hub.id] = point(start + (angle - start - step) / 2, innerRadius)
+            }
+        }
+        positions = result
+    }
+
+    func position(of id: Device.ID) -> CGPoint {
+        positions[id] ?? center
+    }
+
+    /// Bod, ze kterého vede spojnice k zařízení – jeho síťový prvek, jinak router.
+    func parentPosition(of id: Device.ID) -> CGPoint {
+        parentOf[id].map(position(of:)) ?? center
+    }
+
+    func parent(of id: Device.ID) -> Device.ID? { parentOf[id] }
+}
+
+// MARK: - Vrstvy
+
+private struct RadarBackground: View {
+    let center: CGPoint
+    let radius: CGFloat
+
+    var body: some View {
+        Canvas { context, size in
+            let gradient = Gradient(colors: [Color.accentColor.opacity(0.10), Color.accentColor.opacity(0.0)])
+            context.fill(
+                Path(ellipseIn: CGRect(x: center.x - radius * 1.3, y: center.y - radius * 1.3, width: radius * 2.6, height: radius * 2.6)),
+                with: .radialGradient(gradient, center: center, startRadius: 0, endRadius: radius * 1.3)
+            )
+            for fraction in [0.42, 0.74, 1.0] {
+                let r = radius * fraction
+                let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+                context.stroke(Path(ellipseIn: rect), with: .color(.secondary.opacity(0.12)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct ConnectionsCanvas: View {
+    let layout: TopologyLayout
+    let devices: [Device]
+    let highlighted: Device.ID?
+    let time: TimeInterval
+
+    var body: some View {
+        Canvas { context, _ in
+            let kinds = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.kind) })
+            for (index, device) in devices.enumerated() {
+                let point = layout.position(of: device.id)
+                let center = layout.parentPosition(of: device.id)
+                let parentKind = layout.parent(of: device.id).flatMap { kinds[$0] } ?? .router
+                var path = Path()
+                path.move(to: center)
+                path.addLine(to: point)
+
+                // Zvýraznění i pro klienty vybraného prvku.
+                let isHighlighted = highlighted == device.id || (highlighted != nil && layout.parent(of: device.id) == highlighted)
+                if device.isOnline {
+                    let shading = GraphicsContext.Shading.linearGradient(
+                        Gradient(colors: [parentKind.color.opacity(0.5), device.kind.color.opacity(isHighlighted ? 1 : 0.6)]),
+                        startPoint: center, endPoint: point
+                    )
+                    context.stroke(path, with: shading, lineWidth: isHighlighted ? 2.5 : 1.2)
+
+                    // „Pakety“ putující od routeru k zařízení.
+                    let speed = 0.25 + Double(index % 5) * 0.04
+                    let phase = (time * speed + Double(index) * 0.37).truncatingRemainder(dividingBy: 1)
+                    let dot = CGPoint(x: center.x + (point.x - center.x) * phase, y: center.y + (point.y - center.y) * phase)
+                    let dotSize: CGFloat = isHighlighted ? 5 : 3.5
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: dot.x - dotSize / 2, y: dot.y - dotSize / 2, width: dotSize, height: dotSize)),
+                        with: .color(device.kind.color.opacity(0.9 * sin(phase * .pi)))
+                    )
+                } else {
+                    context.stroke(path, with: .color(.secondary.opacity(isHighlighted ? 0.6 : 0.22)), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Uzly
+
+private struct TopologyNode: View {
+    let device: Device
+    let isSelected: Bool
+    let isHovered: Bool
+    let labelAbove: Bool
+
+    var body: some View {
+        let size = TopologyLayout.nodeSize
+        ZStack {
+            if isSelected {
+                Circle()
+                    .stroke(device.kind.color, lineWidth: 2.5)
+                    .frame(width: size + 10, height: size + 10)
+            }
+            DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: size)
+                .shadow(color: device.isOnline ? device.kind.color.opacity(isHovered ? 0.6 : 0.3) : .clear, radius: isHovered ? 12 : 6, y: 2)
+
+            if !device.isKnown {
+                Text("NOVÉ")
+                    .font(.system(size: 8, weight: .heavy))
+                    .padding(.horizontal, 4).padding(.vertical, 1.5)
+                    .background(.orange, in: Capsule())
+                    .foregroundStyle(.white)
+                    .offset(x: size * 0.42, y: -size * 0.42)
+            }
+
+            VStack(spacing: 1) {
+                Text(device.displayName)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                if let latency = device.lastLatencyMs, device.isOnline, !device.isThisDevice {
+                    Text(latency.latencyText)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                } else if !device.isOnline {
+                    Text("offline").font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+            .frame(width: 120)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(height: 44, alignment: labelAbove ? .bottom : .top)
+            .offset(y: labelAbove ? -(size / 2 + 30) : size / 2 + 30)
+            .foregroundStyle(device.isOnline ? .primary : .secondary)
+        }
+        .frame(width: size + 12, height: size + 12)
+        .scaleEffect(isHovered ? 1.08 : 1)
+        .contentShape(Circle())
+        .help("\(device.displayName)\n\(device.ipAddress)")
+    }
+}
+
+private struct RouterNode: View {
+    @Environment(AppModel.self) private var model
+    let router: Device?
+    let isSelected: Bool
+
+    @State private var pulse = false
+
+    var body: some View {
+        let size: CGFloat = 74
+        ZStack {
+            Circle()
+                .stroke(DeviceKind.router.color.opacity(0.5), lineWidth: 2)
+                .frame(width: size, height: size)
+                .scaleEffect(pulse ? 1.8 : 1)
+                .opacity(pulse ? 0 : 0.8)
+            if isSelected {
+                Circle().stroke(DeviceKind.router.color, lineWidth: 3).frame(width: size + 12, height: size + 12)
+            }
+            DeviceIcon(kind: .router, size: size)
+                .shadow(color: DeviceKind.router.color.opacity(0.45), radius: 16, y: 4)
+
+
+            VStack(spacing: 1) {
+                Text(router?.displayName ?? "Router").font(.callout.weight(.semibold))
+                Text(router?.ipAddress ?? model.network?.gateway?.description ?? "").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .fixedSize()
+            .offset(y: size / 2 + 22)
+        }
+        .frame(width: size, height: size)
+        // Overlay neovlivní velikost uzlu – router zůstane přesně uprostřed mapy.
+        .overlay(alignment: .top) {
+            UpstreamStack(hops: model.upstreamHops, status: model.monitor.status, latency: model.monitor.latest(.cloudflare)?.milliseconds)
+                .fixedSize()
+                .alignmentGuide(.top) { $0[.bottom] + 12 }
+        }
+        .contentShape(Circle())
+        .onAppear {
+            withAnimation(.easeOut(duration: 2.2).repeatForever(autoreverses: false)) { pulse = true }
+        }
+    }
+}
+
+/// Internet nahoře a pod ním nadřazené routery (z traceroute) až k naší bráně.
+private struct UpstreamStack: View {
+    let hops: [IPv4]
+    let status: ConnectionStatus
+    let latency: Double?
+
+    var body: some View {
+        VStack(spacing: 2) {
+            InternetPill(status: status, latency: latency)
+            ForEach(hops.reversed(), id: \.self) { hop in
+                Image(systemName: "chevron.compact.up").font(.caption2).foregroundStyle(.tertiary)
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.triangle.branch")
+                    Text(hop.description).monospacedDigit()
+                    Text("nadřazený router").foregroundStyle(.secondary)
+                }
+                .font(.caption2)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(DeviceKind.router.color.opacity(0.35), lineWidth: 1))
+                .help("Router mezi tvojí bránou a internetem (zjištěno pomocí traceroute)")
+            }
+        }
+    }
+}
+
+private struct InternetPill: View {
+    let status: ConnectionStatus
+    let latency: Double?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "globe")
+            Text(latency.map { $0.latencyText } ?? status.label)
+                .monospacedDigit()
+        }
+        .font(.caption.weight(.medium))
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(status.color.opacity(0.6), lineWidth: 1))
+        .foregroundStyle(status.color)
+        .fixedSize()
+    }
+}
+
+private struct Legend: View {
+    let devices: [Device]
+
+    var body: some View {
+        let counts = Dictionary(grouping: devices, by: \.kind).mapValues(\.count)
+        let kinds = counts.keys.sorted { $0.sortOrder < $1.sortOrder }
+        if !kinds.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(kinds) { kind in
+                    HStack(spacing: 6) {
+                        Circle().fill(kind.color).frame(width: 8, height: 8)
+                        Text(kind.label).font(.caption)
+                        Text("\(counts[kind] ?? 0)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+            }
+            .padding(12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(14)
+        }
+    }
+}

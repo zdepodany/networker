@@ -1,0 +1,271 @@
+import Foundation
+import Network
+import NetworkerCore
+import Observation
+import SwiftData
+import UserNotifications
+
+/// Centrální stav aplikace: plánuje skeny, drží monitor internetu a ukládá výsledky do SwiftData.
+@MainActor
+@Observable
+final class AppModel {
+    let container: ModelContainer
+    let monitor = InternetMonitor()
+
+    private(set) var isScanning = false
+    private(set) var scanPhase: ScanPhase?
+    private(set) var lastScan: Date?
+    private(set) var network: LocalNetworkInfo?
+    /// Klíč aktuální sítě – UI zobrazuje jen zařízení z ní.
+    private(set) var networkKey: String?
+    private(set) var lastScanFoundNothing = false
+    /// Mac právě není připojený k žádné lokální síti.
+    private(set) var isDisconnected = false
+    /// Nadřazené routery mezi naší bránou a internetem (z traceroute).
+    private(set) var upstreamHops: [IPv4] = []
+    @ObservationIgnored private var lastTrace: (networkKey: String, date: Date)?
+
+    // MARK: Wi-Fi
+    let location = LocationAuthorizer()
+    /// Access point, ke kterému je Mac právě připojený (vyžaduje povolení polohy).
+    private(set) var wifiConnection: WiFiNetwork?
+    /// Okolní access pointy (z posledního Wi-Fi skenu), seřazené od nejsilnějšího.
+    private(set) var nearbyWiFi: [WiFiNetwork] = []
+    /// Zařízení, ke kterému patří BSSID aktuálního připojení.
+    private(set) var connectedAPDeviceID: Device.ID?
+    /// Wi-Fi sítě, které vysílá dané zařízení (spárováno podle MAC).
+    private(set) var wifiByDevice: [Device.ID: [WiFiNetwork]] = [:]
+    @ObservationIgnored private var lastWiFiScan: Date?
+
+    /// Sítě, ve kterých chceme upozornění na nová zařízení (klíč = MAC brány).
+    private(set) var trustedNetworks: Set<String>
+
+    var isCurrentNetworkTrusted: Bool {
+        networkKey.map { trustedNetworks.contains($0) } ?? false
+    }
+
+    /// Interval automatického skenování.
+    var autoScanInterval: Duration = .seconds(120)
+
+    @ObservationIgnored private let scanner = NetworkScanner()
+    @ObservationIgnored private var autoScanTask: Task<Void, Never>?
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var started = false
+    /// Během skenu přišla změna sítě → po dokončení skenujeme znovu.
+    @ObservationIgnored private var rescanRequested = false
+
+    init() {
+        do {
+            let configuration = ModelConfiguration("Networker")
+            container = try ModelContainer(for: Device.self, PresenceEvent.self, configurations: configuration)
+        } catch {
+            fatalError("Nelze otevřít úložiště: \(error)")
+        }
+        networkKey = UserDefaults.standard.string(forKey: "lastNetworkKey")
+        trustedNetworks = Set(UserDefaults.standard.stringArray(forKey: "trustedNetworks") ?? [])
+    }
+
+    func setTrusted(_ trusted: Bool) {
+        guard let networkKey else { return }
+        if trusted { trustedNetworks.insert(networkKey) } else { trustedNetworks.remove(networkKey) }
+        UserDefaults.standard.set(Array(trustedNetworks), forKey: "trustedNetworks")
+    }
+
+    func start() {
+        guard !started else { return }
+        started = true
+        monitor.start()
+        requestNotificationPermission()
+        location.onChange = { [weak self] access in
+            guard access == .granted else { return }
+            Task { await self?.refreshWiFi(forceScan: true) }
+        }
+        location.requestIfNeeded()
+        startPathMonitor()
+        autoScanTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.scan()
+                guard let interval = self?.autoScanInterval else { return }
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    func scan() async {
+        guard !isScanning else {
+            rescanRequested = true
+            return
+        }
+        isScanning = true
+        defer {
+            isScanning = false
+            scanPhase = nil
+            if rescanRequested {
+                rescanRequested = false
+                Task { await scan() }
+            }
+        }
+
+        let result = await scanner.scan { phase in
+            Task { @MainActor [weak self] in self?.scanPhase = phase }
+        }
+        let context = container.mainContext
+
+        guard let result else {
+            // Bez připojení: zařízení poslední sítě už nevidíme.
+            if let networkKey { DeviceStore.markNetworkOffline(networkKey, in: context) }
+            network = nil
+            upstreamHops = []
+            lastTrace = nil
+            isDisconnected = true
+            monitor.gateway = nil
+            return
+        }
+
+        let newKey = DeviceStore.networkKey(for: result)
+        if let previous = networkKey, previous != newKey {
+            // Přešli jsme do jiné sítě – zařízení té předchozí označíme jako offline.
+            DeviceStore.markNetworkOffline(previous, in: context)
+        }
+
+        // První sken dané sítě je „seznamovací“ – všechno je nové, upozorňovat nemá smysl.
+        let isFirstScanOfNetwork = DeviceStore.deviceCount(in: newKey, context: context) == 0
+        // Úplně první síť, kterou aplikace kdy viděla, je skoro jistě domácí → důvěryhodná.
+        if trustedNetworks.isEmpty, UserDefaults.standard.object(forKey: "trustedNetworks") == nil {
+            trustedNetworks = [newKey]
+            UserDefaults.standard.set([newKey], forKey: "trustedNetworks")
+        }
+
+        let summary = DeviceStore.apply(result, to: context)
+
+        network = result.network
+        networkKey = newKey
+        isDisconnected = false
+        UserDefaults.standard.set(newKey, forKey: "lastNetworkKey")
+        monitor.gateway = result.network.gateway
+        lastScan = result.finishedAt
+        // Jen tento Mac + router = skoro jistě chybí oprávnění „Lokální síť“.
+        lastScanFoundNothing = result.hosts.filter { !$0.isThisDevice && !$0.isGateway }.isEmpty
+
+        traceUpstreamIfNeeded(networkKey: newKey, gateway: result.network.gateway)
+        Task { await refreshWiFi() }
+
+        if !isFirstScanOfNetwork, trustedNetworks.contains(newKey) {
+            notifyAboutNewDevices(summary.newDeviceIDs, context: context)
+        }
+    }
+
+    /// Trasa ven se mění zřídka – stačí po změně sítě a pak jednou za 10 minut.
+    private func traceUpstreamIfNeeded(networkKey: String, gateway: IPv4?) {
+        guard let gateway else { upstreamHops = []; return }
+        if let lastTrace, lastTrace.networkKey == networkKey, Date().timeIntervalSince(lastTrace.date) < 600 { return }
+        if lastTrace?.networkKey != networkKey { upstreamHops = [] }
+        lastTrace = (networkKey, Date())
+        Task { [weak self] in
+            let hops = await UpstreamTracer.trace(gateway: gateway)
+            guard let self, self.networkKey == networkKey else { return }
+            self.upstreamHops = hops
+        }
+    }
+
+    // MARK: - Wi-Fi
+
+    /// Načte aktuální připojení (levné, při každém skenu) a jednou za 5 minut prohledá okolní AP.
+    func refreshWiFi(forceScan: Bool = false) async {
+        guard location.access == .granted else {
+            wifiConnection = nil
+            nearbyWiFi = []
+            connectedAPDeviceID = nil
+            wifiByDevice = [:]
+            return
+        }
+        wifiConnection = WiFiScanner.currentConnection()
+        if forceScan || lastWiFiScan.map({ Date().timeIntervalSince($0) > 300 }) ?? true {
+            lastWiFiScan = Date()
+            nearbyWiFi = await WiFiScanner.scanNearby()
+        }
+        matchWiFiToDevices()
+    }
+
+    private func matchWiFiToDevices() {
+        guard let networkKey else { return }
+        let devices = (try? container.mainContext.fetch(FetchDescriptor<Device>(predicate: #Predicate { $0.networkKey == networkKey }))) ?? []
+        // Kandidáti: síťové prvky a brána (doma bývá router zároveň access pointem).
+        let candidates: [(id: Device.ID, mac: MACAddress)] = devices.compactMap { device in
+            guard device.isGateway || (device.kind.isInfrastructure && !device.isBehindExtender),
+                  let mac = device.macAddress.flatMap(MACAddress.init) else { return nil }
+            return (device.id, mac)
+        }
+
+        var networks = nearbyWiFi
+        if let wifiConnection, !networks.contains(where: { $0.bssid == wifiConnection.bssid }) {
+            networks.append(wifiConnection)
+        }
+        var byDevice: [Device.ID: [WiFiNetwork]] = [:]
+        for network in networks {
+            if let id = APMatcher.match(network.bssid, candidates: candidates) {
+                byDevice[id, default: []].append(network)
+            }
+        }
+        wifiByDevice = byDevice.mapValues { $0.sorted { $0.rssi > $1.rssi } }
+        connectedAPDeviceID = wifiConnection.flatMap { APMatcher.match($0.bssid, candidates: candidates) }
+    }
+
+    // MARK: - Změny sítě
+
+    private func startPathMonitor() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            // Při přepnutí Wi-Fi zůstává rozhraní `en0` – rozhoduje až brána.
+            let signature = PathSignature(
+                satisfied: path.status == .satisfied,
+                interfaces: path.availableInterfaces.map(\.name),
+                gateways: path.gateways.map { "\($0)" }
+            )
+            Task { @MainActor [weak self] in
+                self?.handlePathChange(signature)
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "networker.path"))
+        pathMonitor = monitor
+    }
+
+    private struct PathSignature: Equatable, Sendable {
+        let satisfied: Bool
+        let interfaces: [String]
+        let gateways: [String]
+    }
+
+    @ObservationIgnored private var lastPath: PathSignature?
+
+    private func handlePathChange(_ signature: PathSignature) {
+        defer { lastPath = signature }
+        guard let lastPath, lastPath != signature else { return }
+        // Po změně sítě (jiná Wi-Fi, kabel, odpojení…) chvilku počkáme na DHCP a přeskenujeme.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(signature.satisfied ? 3 : 1))
+            await self?.scan()
+        }
+    }
+
+    // MARK: - Notifikace
+
+    private func requestNotificationPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private func notifyAboutNewDevices(_ ids: [UUID], context: ModelContext) {
+        guard !ids.isEmpty else { return }
+        let devices = ids.compactMap { id in
+            try? context.fetch(FetchDescriptor<Device>(predicate: #Predicate { $0.id == id })).first
+        }
+        for device in devices where !device.isKnown {
+            let content = UNMutableNotificationContent()
+            content.title = "Nové zařízení v síti"
+            content.body = "\(device.displayName) (\(device.ipAddress))" + (device.vendor.map { " · \($0)" } ?? "")
+            content.sound = .default
+            let request = UNNotificationRequest(identifier: device.id.uuidString, content: content, trigger: nil)
+            UNUserNotificationCenter.current().add(request)
+        }
+    }
+}

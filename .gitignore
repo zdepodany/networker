@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+build/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+.swiftpm/
+.idea/
+# Projekt se generuje z project.yml (xcodegen generate)
+Networker.xcodeproj/
