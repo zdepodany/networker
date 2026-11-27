@@ -36,6 +36,14 @@ struct TopologyView: View {
         for device in nodes where device.isBehindExtender {
             if let mac = device.macAddress, let parent = extenderByMAC[mac] { result[device.id] = parent }
         }
+        // Thread zařízení visí na border routeru své sítě (nebo na prvním, pokud síť neznáme).
+        let borderRouters = nodes.filter { $0.threadNetworkName != nil && !$0.isMatterNode && $0.isOnline }
+            + nodes.filter { $0.threadNetworkName != nil && !$0.isMatterNode && !$0.isOnline }
+        for device in nodes where device.isThread {
+            let router = borderRouters.first { $0.threadNetworkName == device.threadNetworkName } ?? borderRouters.first
+            // Rozbočovač musí ležet ve vnitřní vrstvě – border router za extenderem by nešlo vykreslit.
+            if let router, result[router.id] == nil { result[device.id] = router.id }
+        }
         // Tento Mac visí na access pointu, ke kterému je připojený přes Wi-Fi.
         if let apID = model.connectedAPDeviceID,
            let ap = nodes.first(where: { $0.id == apID }), !ap.isGateway,
@@ -229,7 +237,9 @@ struct TopologyLayout {
         innerRadius = radius * 0.42
         parentOf = parents
 
-        let hubs = devices.filter { $0.kind.isInfrastructure && parents[$0.id] == nil }
+        // Rozbočovačem je i koncové zařízení, na kterém něco visí (border router s Thread zařízeními).
+        let parentIDs = Set(parents.values)
+        let hubs = devices.filter { ($0.kind.isInfrastructure || parentIDs.contains($0.id)) && parents[$0.id] == nil }
         let hubIDs = Set(hubs.map(\.id))
         var groups: [Group] = hubs.map { hub in
             Group(hub: hub, members: devices.filter { parents[$0.id] == hub.id })

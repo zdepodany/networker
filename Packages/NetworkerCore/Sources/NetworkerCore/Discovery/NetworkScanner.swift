@@ -6,6 +6,10 @@ public struct ScanResult: Sendable {
     public let hosts: [DiscoveredHost]
     public let startedAt: Date
     public let finishedAt: Date
+    /// Matter uzly bez IPv4 (typicky Thread zařízení) – v `hosts` nejsou.
+    public var matterNodes: [MatterNode] = []
+    /// Thread sítě podle border routerů (`_meshcop._udp`).
+    public var threadNetworks: [ThreadNetwork] = []
 }
 
 public enum ScanPhase: String, Sendable {
@@ -52,7 +56,7 @@ public actor NetworkScanner {
         for (ip, latency) in pings {
             var h = host(ip); h.latency = latency; hosts[ip] = h
         }
-        for (ip, services) in bonjour where network.subnet.contains(ip) {
+        for (ip, services) in bonjour.services where network.subnet.contains(ip) {
             var h = host(ip); h.services = services.sorted { $0.type < $1.type }; hosts[ip] = h
         }
         for (ip, info) in ssdp where network.subnet.contains(ip) {
@@ -79,6 +83,8 @@ public actor NetworkScanner {
             var g = host(gateway); g.isGateway = true; hosts[gateway] = g
         }
 
+        let matterNodes = Self.assignMatterNodes(bonjour.matterNodes, to: &hosts, ipv6ByIPv4: bonjour.ipv6ByIPv4, subnet: network.subnet)
+
         let hostnames = await Self.reverseDNS(Array(hosts.keys))
         for (ip, name) in hostnames where hosts[ip]?.hostname == nil {
             hosts[ip]?.hostname = name
@@ -91,12 +97,49 @@ public actor NetworkScanner {
             if let mac = hosts[ip]?.mac { hosts[ip]?.vendor = vendors.vendor(for: mac) }
         }
 
+        let sortedHosts = hosts.values.sorted { $0.ip < $1.ip }
         return ScanResult(
             network: network,
-            hosts: hosts.values.sorted { $0.ip < $1.ip },
+            hosts: sortedHosts,
             startedAt: startedAt,
-            finishedAt: Date()
+            finishedAt: Date(),
+            matterNodes: matterNodes,
+            threadNetworks: sortedHosts.flatMap(\.threadNetworks)
         )
+    }
+
+    // MARK: - Matter
+
+    /// Matter uzly, které patří zařízení z IPv4 seznamu (Wi-Fi zásuvka, HomePod jako Matter bridge),
+    /// mu přidají službu `_matter._tcp`. Vrátí zbylé uzly – ty mají jen IPv6 (Thread zařízení).
+    static func assignMatterNodes(
+        _ nodes: [MatterNode],
+        to hosts: inout [IPv4: DiscoveredHost],
+        ipv6ByIPv4: [IPv4: [String]],
+        subnet: IPv4Subnet
+    ) -> [MatterNode] {
+        var ipByMAC: [String: IPv4] = [:]
+        for host in hosts.values { if let mac = host.mac, !host.isExtender { ipByMAC[mac.hexString] = host.ip } }
+        var ipByIPv6: [String: IPv4] = [:]
+        for (ip, addresses) in ipv6ByIPv4 { for address in addresses { ipByIPv6[address] = ip } }
+
+        var remaining: [MatterNode] = []
+        for node in nodes {
+            let owner = node.ipv4.first { subnet.contains($0) }
+                ?? node.macAddress.flatMap { ipByMAC[$0.hexString] }
+                ?? node.ipv6.lazy.compactMap { ipByIPv6[$0] }.first
+            guard let owner else {
+                remaining.append(node)
+                continue
+            }
+            var host = hosts[owner] ?? DiscoveredHost(ip: owner)
+            for instance in node.instances where !host.services.contains(where: { $0.name == instance && $0.type == "_matter._tcp" }) {
+                host.services.append(BonjourService(name: instance, type: "_matter._tcp", txt: [:]))
+            }
+            host.services.sort { $0.type < $1.type }
+            hosts[owner] = host
+        }
+        return remaining
     }
 
     // MARK: - Extendery

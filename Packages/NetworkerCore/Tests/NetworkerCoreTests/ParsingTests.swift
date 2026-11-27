@@ -237,7 +237,11 @@ struct LiveScanTests {
 struct LiveBonjourOSTests {
     @Test func osVersions() async {
         let found = await BonjourDiscovery.discover()
-        for (ip, services) in found {
+        for node in found.matterNodes {
+            print("MATTER \(node.hostname) thread=\(node.isThread) fabrics=\(node.fabricCount) v4=\(node.ipv4) v6=\(node.ipv6)")
+        }
+        for (ip, v6) in found.ipv6ByIPv4 { print("BR \(ip) \(v6)") }
+        for (ip, services) in found.services {
             var host = DiscoveredHost(ip: ip)
             host.services = services
             if host.reportedOSVersion != nil || host.appleAirPlayVersion != nil || host.rapportVersion != nil {

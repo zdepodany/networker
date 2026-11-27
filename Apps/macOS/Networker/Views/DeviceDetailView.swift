@@ -16,8 +16,9 @@ struct DeviceDetailView: View {
                 networkSection
                 if device.isThisDevice { thisMacWiFiSection }
                 if let networks = model.wifiByDevice[device.id], !networks.isEmpty { broadcastSection(networks) }
+                if device.isMatterNode || device.threadNetworkName != nil { matterSection }
                 identificationSection
-                if !device.serviceTypes.isEmpty { servicesSection }
+                if !device.serviceTypes.isEmpty && !device.isMatterNode { servicesSection }
                 historySection
                 notesSection
 
@@ -85,26 +86,69 @@ struct DeviceDetailView: View {
 
     private var networkSection: some View {
         DetailSection("Síť") {
-            DetailRow("IP adresa", device.ipAddress, monospaced: true)
-            if !device.otherIPAddresses.isEmpty {
-                DetailRow("Další IP", device.otherIPAddresses.joined(separator: ", "), monospaced: true)
-            }
-            DetailRow("MAC adresa", device.macAddress ?? "–", monospaced: true)
-            if device.isBehindExtender {
-                Text("Připojeno přes Wi-Fi extender – MAC adresa patří extenderu, skutečnou MAC zařízení router nevidí.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if device.kind == .extender {
-                Text("Zařízení připojená přes tento extender sdílejí jeho MAC adresu.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if device.hasPrivateMAC {
-                Text("Soukromá Wi-Fi adresa – zařízení si ji náhodně vygenerovalo, výrobce proto nelze určit.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let hostname = device.hostname { DetailRow("Hostname", hostname) }
-            if device.isOnline, let latency = device.lastLatencyMs, !device.isThisDevice {
-                DetailRow("Latence", latency.latencyText)
+            if device.isMatterNode {
+                matterNetworkRows
+            } else {
+                ipNetworkRows
             }
         }
+    }
+
+    @ViewBuilder
+    private var matterNetworkRows: some View {
+        DetailRow("IPv6 adresa", device.ipAddress, monospaced: true)
+        if !device.otherIPAddresses.isEmpty {
+            DetailRow("Další IPv6", device.otherIPAddresses.joined(separator: "\n"), monospaced: true)
+        }
+        if let hostname = device.hostname { DetailRow("Hostname", hostname, monospaced: true) }
+        Text(device.isThread
+             ? "Zařízení v Thread síti – s Wi-Fi sítí komunikuje jen přes IPv6 přes border router. Nemá IPv4 ani MAC adresu a na ping neodpovídá; přítomnost se pozná podle mDNS záznamu."
+             : "Matter zařízení, které se ohlašuje jen přes IPv6. Pozná se podle mDNS záznamu.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private var matterSection: some View {
+        DetailSection(device.isMatterNode ? "Matter" : "Thread") {
+            if device.isMatterNode {
+                DetailRow("Ekosystémy", "\(device.matterFabricCount) \(fabricWord(device.matterFabricCount))")
+                if device.isThread { DetailRow("Thread síť", device.threadNetworkName ?? "Neurčená") }
+            } else if let network = device.threadNetworkName {
+                DetailRow("Thread síť", network)
+                Text("Thread border router – propojuje Thread zařízení (senzory, tlačítka…) s Wi-Fi sítí.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func fabricWord(_ count: Int) -> String {
+        switch count {
+        case 1: "fabric"
+        case 2...4: "fabricy"
+        default: "fabriců"
+        }
+    }
+
+    @ViewBuilder
+    private var ipNetworkRows: some View {
+        DetailRow("IP adresa", device.ipAddress, monospaced: true)
+        if !device.otherIPAddresses.isEmpty {
+            DetailRow("Další IP", device.otherIPAddresses.joined(separator: ", "), monospaced: true)
+        }
+        DetailRow("MAC adresa", device.macAddress ?? "–", monospaced: true)
+        if device.isBehindExtender {
+            Text("Připojeno přes Wi-Fi extender – MAC adresa patří extenderu, skutečnou MAC zařízení router nevidí.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if device.kind == .extender {
+            Text("Zařízení připojená přes tento extender sdílejí jeho MAC adresu.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if device.hasPrivateMAC {
+            Text("Soukromá Wi-Fi adresa – zařízení si ji náhodně vygenerovalo, výrobce proto nelze určit.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if let hostname = device.hostname { DetailRow("Hostname", hostname) }
+        if device.isOnline, let latency = device.lastLatencyMs, !device.isThisDevice {
+            DetailRow("Latence", latency.latencyText)
+            }
     }
 
     // MARK: - Wi-Fi

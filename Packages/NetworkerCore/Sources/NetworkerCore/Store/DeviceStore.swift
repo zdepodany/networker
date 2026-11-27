@@ -36,8 +36,14 @@ public enum DeviceStore {
         // Zařízení za extenderem: identita `MAC|IP`, MAC sama o sobě patří extenderu.
         var byClientKey: [String: Device] = [:]
         var clientsByMAC: [String: [Device]] = [:]
+        // Matter uzly bez IPv4: identita podle instance `<fabric>-<node>`, záložně podle hostname.
+        var byMatterInstance: [String: Device] = [:]
+        var byMatterHostname: [String: Device] = [:]
         for device in existing {
-            if let mac = device.macAddress {
+            if let hostname = device.matterHostname {
+                byMatterHostname[hostname] = device
+                for instance in device.matterInstances { byMatterInstance[instance] = device }
+            } else if let mac = device.macAddress {
                 if let key = device.extenderClientKey {
                     byClientKey[key] = device
                     clientsByMAC[mac, default: []].append(device)
@@ -93,10 +99,12 @@ public enum DeviceStore {
             markSeen(device, ip: host.ip)
         }
 
-        func markSeen(_ device: Device, ip: IPv4) {
+        func markSeen(_ device: Device, ip: IPv4) { markSeen(device, address: ip.description) }
+
+        func markSeen(_ device: Device, address: String) {
             if !device.isOnline {
                 device.isOnline = true
-                device.events.append(PresenceEvent(date: now, isOnline: true, ipAddress: ip.description))
+                device.events.append(PresenceEvent(date: now, isOnline: true, ipAddress: address))
                 summary.cameOnline.append(device.id)
             }
             touched.insert(device.id)
@@ -178,6 +186,42 @@ public enum DeviceStore {
         }
         for host in withoutMAC {
             upsert(host, extraIPs: [])
+        }
+
+        // Thread zařízení patří do sítě jejího border routeru – víme kterého, jen když je síť jedna.
+        let threadNetworkNames = Set(result.threadNetworks.map(\.name))
+        for node in result.matterNodes {
+            let address = node.primaryAddress ?? node.hostname
+            let found = node.instances.lazy.compactMap { byMatterInstance[$0] }.first { !touched.contains($0.id) }
+                ?? byMatterHostname[node.hostname].flatMap { touched.contains($0.id) ? nil : $0 }
+            let device: Device
+            if let found {
+                device = found
+            } else {
+                device = Device(networkKey: networkKey, ipAddress: address, macAddress: nil, now: now)
+                context.insert(device)
+                summary.newDeviceIDs.append(device.id)
+                device.events.append(PresenceEvent(date: now, isOnline: true, ipAddress: address))
+            }
+            if let old = device.matterHostname, byMatterHostname[old] === device { byMatterHostname[old] = nil }
+            device.matterHostname = node.hostname
+            byMatterHostname[node.hostname] = device
+            // Fabricy přibývají i ubývají (odebrání z Google Home) – držíme aktuální stav.
+            device.matterInstances = node.instances
+            for instance in node.instances { byMatterInstance[instance] = device }
+            device.isThread = node.isThread
+            device.ipAddress = address
+            device.otherIPAddresses = node.ipv6.filter { $0 != address }
+            device.hostname = "\(node.hostname).local"
+            device.discoveredName = (node.isThread ? "Thread zařízení " : "Matter zařízení ") + node.shortID
+            if threadNetworkNames.count == 1, node.isThread { device.threadNetworkName = threadNetworkNames.first }
+            device.serviceTypes = ["_matter._tcp"]
+            device.serviceNames = node.instances
+            device.lastSeen = now
+            device.missedScans = 0
+            device.lastLatencyMs = nil
+            if !device.kindIsManual { device.kind = .smartHome }
+            markSeen(device, address: address)
         }
 
         for device in existing where !touched.contains(device.id) && !device.isDeleted {
@@ -272,6 +316,7 @@ public enum DeviceStore {
             device.serviceTypes = Array(Set(host.services.map(\.type)).subtracting([BonjourDiscovery.deviceInfoType])).sorted()
             device.serviceNames = Array(Set(host.services.map(\.name))).sorted()
         }
+        if let network = host.threadNetworks.first { device.threadNetworkName = network.name }
         if let upnp = host.upnp {
             device.upnpManufacturer = upnp.manufacturer ?? device.upnpManufacturer
             device.upnpModel = upnp.modelName ?? device.upnpModel

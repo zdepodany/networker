@@ -41,6 +41,7 @@ Dvě části: Swift package `Packages/NetworkerCore` (veškerá logika, sdílen�
 - Zařízení patří síti `networkKey` = MAC brány (dokud není známá, dočasně podsíť; záznamy se pak převedou).
 - Identita = MAC, bez MAC = IP. Záznam bez MAC na stejné IP se po zjištění MAC sloučí („ghost“) a smaže.
 - Jedna MAC na více IP = jedno zařízení (`otherIPAddresses`) – **kromě** extenderu: Wi-Fi repeater překládá MAC klientů na svou, takže klienti za ním mají identitu `extenderClientKey` = `MAC|IP` (při změně IP dohledání podle jména). Extender se detekuje přes `ExtenderDetector` (webové rozhraní), výsledky cachované v `NetworkScanner`.
+- Matter uzly (`_matter._tcp`): hostname a adresy se dohledávají přes `dns-sd -L`/`-G` (`MatterDiscovery`). Uzel s IPv4, MAC v hostname nebo IPv6 shodnou s border routerem (`_meshcop._udp`) se přidá jako služba k IPv4 zařízení; zbytek (Thread) se ukládá jako samostatné `Device` s `matterHostname`, identita = instance `<fabric>-<node>` v `matterInstances`, `ipAddress` je IPv6. Na mapě visí na border routeru.
 - Nové vlastnosti `@Model Device` přidávat s výchozí hodnotou (`= nil` / `= false`), aby prošla lehká migrace existujícího úložiště.
 
 **Ostatní stav:** historie latence jen v paměti (poslední hodina), historie testů rychlosti v UserDefaults (`speedtest.history`), důvěryhodné sítě a poslední `networkKey` v UserDefaults. Test rychlosti používá `speed.cloudflare.com` (`__down`/`__up`, max. 50 MB na požadavek).

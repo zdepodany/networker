@@ -31,7 +31,7 @@ public struct DiscoveredHost: Hashable, Sendable, Identifiable {
                 return service.name
             }
         }
-        if let name = services.first(where: { !$0.type.hasPrefix("_raop") && !$0.type.hasPrefix("_sleep") && !$0.type.hasPrefix("_meshcop") })?.name {
+        if let name = services.first(where: { !$0.type.hasPrefix("_raop") && !$0.type.hasPrefix("_sleep") && !$0.type.hasPrefix("_meshcop") && !$0.type.hasPrefix("_matter") })?.name {
             return name
         }
         if let hostname { return hostname.replacingOccurrences(of: ".local", with: "") }
@@ -101,6 +101,16 @@ public struct DiscoveredHost: Hashable, Sendable, Identifiable {
     /// Apple model identifier má tvar `Název<číslo>,<číslo>` (`Mac15,3`, `AppleTV14,1`).
     static func isAppleModelIdentifier(_ value: String) -> Bool {
         value.wholeMatch(of: /[A-Za-z]+\d+,\d+/) != nil
+    }
+
+    /// Thread sítě, pro které je zařízení border routerem (`_meshcop._udp`, TXT `nn`).
+    public var threadNetworks: [ThreadNetwork] {
+        services
+            .filter { $0.type == "_meshcop._udp" }
+            .compactMap { service in
+                guard let name = service.txt["nn"], !name.isEmpty else { return nil }
+                return ThreadNetwork(name: name, borderRouterIP: ip, borderRouterVendor: service.txt["vn"], borderRouterModel: service.txt["mn"])
+            }
     }
 
     /// Kategorie příslušenství HomeKit (`ci` v TXT `_hap`), např. 17 = IP kamera.

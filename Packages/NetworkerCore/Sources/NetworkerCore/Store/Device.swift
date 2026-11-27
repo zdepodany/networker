@@ -37,6 +37,13 @@ public final class Device {
     /// Zařízení je připojené přes Wi-Fi extender a vidíme ho pod MAC adresou extenderu.
     /// Identita pak není MAC, ale tento klíč (`MAC|IP`). `nil` = běžné zařízení.
     public var extenderClientKey: String? = nil
+    /// Matter uzel bez IPv4 (typicky Thread zařízení) – hostname z mDNS. Identita pak není MAC ani IP,
+    /// ale instance `<fabric>-<node>` v `matterInstances`; `ipAddress` drží IPv6 adresu.
+    public var matterHostname: String? = nil
+    public var matterInstances: [String] = []
+    public var isThread: Bool = false
+    /// Thread síť: u border routeru síť, kterou obsluhuje, u Thread zařízení síť, ve které je (když je jen jedna).
+    public var threadNetworkName: String? = nil
     public var isOnline: Bool
     public var missedScans: Int
     public var lastLatencyMs: Double?
@@ -75,6 +82,10 @@ public final class Device {
     }
 
     public var isBehindExtender: Bool { extenderClientKey != nil }
+    /// Matter uzel, který vidíme jen přes mDNS (bez IPv4, MAC a pingu).
+    public var isMatterNode: Bool { matterHostname != nil }
+    /// Počet Matter fabriců (ekosystémů – Apple Home, Google Home…), ve kterých je zařízení spárované.
+    public var matterFabricCount: Int { Set(matterInstances.compactMap { $0.split(separator: "-").first }).count }
 
     /// Ruční pozice na mapě (posun od středu v násobcích poloměru), pokud ji uživatel nastavil.
     public var mapOffset: CGPoint? {
@@ -108,7 +119,8 @@ public final class Device {
     /// Podtitulek do seznamu – výrobce / model.
     public var subtitle: String {
         var parts: [String] = []
-        if isBehindExtender { parts.append("Přes extender") }
+        if isMatterNode { parts.append(isThread ? "Matter přes Thread" : "Matter") }
+        else if isBehindExtender { parts.append("Přes extender") }
         else if let vendor { parts.append(vendor) } else if hasPrivateMAC { parts.append("Soukromá MAC adresa") }
         if let modelDescription { parts.append(modelDescription) }
         return parts.joined(separator: " · ")

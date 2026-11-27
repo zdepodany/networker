@@ -9,6 +9,19 @@ public struct BonjourService: Hashable, Sendable, Codable {
     public let txt: [String: String]
 }
 
+/// Výsledek prohledání Bonjour.
+public struct BonjourResult: Sendable {
+    /// Služby podle IPv4 adresy.
+    public var services: [IPv4: [BonjourService]] = [:]
+    /// Matter uzly (`_matter._tcp`) seskupené podle hostname – včetně těch, které mají IPv4.
+    public var matterNodes: [MatterNode] = []
+    /// IPv6 adresy border routerů (`_meshcop._udp`) podle jejich IPv4 – pro spárování
+    /// Matter uzlu, který se ohlašuje jen přes IPv6, se zařízením v IPv4 seznamu.
+    public var ipv6ByIPv4: [IPv4: [String]] = [:]
+
+    public init() {}
+}
+
 /// Prohledání mDNS/Bonjour a dohledání IPv4 adres jednotlivých služeb.
 public enum BonjourDiscovery {
     /// Typy, které hledáme. Musí odpovídat `NSBonjourServices` v Info.plist aplikace.
@@ -70,7 +83,26 @@ public enum BonjourDiscovery {
         #endif
     }
 
-    public static func discover(duration: Duration = .seconds(4)) async -> [IPv4: [BonjourService]] {
+    /// Typy, u kterých přes `dns-sd` dohledáváme hostname a adresy (Thread zařízení nemají IPv4).
+    /// Jen ASCII jména instancí – `dns-sd -L` spuštěný z procesu jméno s diakritikou nenajde.
+    static let hostResolvedTypes: Set<String> = ["_matter._tcp"]
+    /// Typy, u kterých zjišťujeme i IPv6 adresu (border routery – Matter bridge v nich se ohlašuje jen přes IPv6).
+    static let ipv6ResolvedTypes: Set<String> = ["_meshcop._udp"]
+
+    /// Seskupí dohledané Matter instance podle hostname.
+    static func matterNodes(from resolutions: [String: HostResolution]) -> [MatterNode] {
+        var byHost: [String: (instances: [String], resolution: HostResolution)] = [:]
+        for (instance, resolution) in resolutions {
+            let key = resolution.hostname.uppercased()
+            byHost[key, default: ([], resolution)].instances.append(instance)
+        }
+        return byHost.map { key, value in
+            MatterNode(hostname: key, instances: value.instances, ipv4: value.resolution.ipv4, ipv6: value.resolution.ipv6)
+        }
+        .sorted { $0.hostname < $1.hostname }
+    }
+
+    public static func discover(duration: Duration = .seconds(4)) async -> BonjourResult {
         let session = Session()
         session.start(types: serviceTypes)
         try? await Task.sleep(for: duration)
@@ -86,6 +118,11 @@ public enum BonjourDiscovery {
         private var results: [IPv4: Set<BonjourService>] = [:]
         /// Dotazy na `<jméno>._device-info._tcp` (model, `osxvers`) podle jména instance – běží souběžně s procházením.
         private var deviceInfoTasks: [String: Task<[String: String]?, Never>] = [:]
+        /// Dotazy na hostname a adresy (`dns-sd -L` / `-G`) podle typu a jména instance.
+        private var hostTasks: [String: [String: Task<HostResolution?, Never>]] = [:]
+        private let resolver = HostAddressResolver()
+        /// IPv6 adresy služeb z `ipv6ResolvedTypes` podle jména instance.
+        private var ipv6ByName: [String: Set<String>] = [:]
 
         func start(types: [String]) {
             queue.async { [self] in
@@ -101,14 +138,20 @@ public enum BonjourDiscovery {
             }
         }
 
-        func finish() async -> [IPv4: [BonjourService]] {
-            let (found, tasks) = await withCheckedContinuation { continuation in
+        func finish() async -> BonjourResult {
+            let (found, tasks, (hostTasks, ipv6ByName)) = await withCheckedContinuation { continuation in
                 queue.async { [self] in
                     browsers.forEach { $0.cancel() }
                     connections.forEach { $0.cancel() }
                     browsers.removeAll()
                     connections.removeAll()
-                    continuation.resume(returning: (results, deviceInfoTasks))
+                    continuation.resume(returning: (results, deviceInfoTasks, (self.hostTasks, ipv6ByName)))
+                }
+            }
+            var resolutions: [String: [String: HostResolution]] = [:]
+            for (type, byName) in hostTasks {
+                for (name, task) in byName {
+                    if let resolution = await task.value { resolutions[type, default: [:]][name] = resolution }
                 }
             }
             var deviceInfo: [String: [String: String]] = [:]
@@ -122,7 +165,15 @@ public enum BonjourDiscovery {
                     merged[ip]?.insert(BonjourService(name: service.name, type: BonjourDiscovery.deviceInfoType, txt: txt))
                 }
             }
-            return merged.mapValues { Array($0) }
+            var result = BonjourResult()
+            result.services = merged.mapValues { Array($0) }
+            result.matterNodes = BonjourDiscovery.matterNodes(from: resolutions["_matter._tcp"] ?? [:])
+            for (ip, services) in found {
+                for service in services where BonjourDiscovery.ipv6ResolvedTypes.contains(service.type) {
+                    result.ipv6ByIPv4[ip, default: []].append(contentsOf: ipv6ByName[service.name] ?? [])
+                }
+            }
+            return result
         }
 
         private func handle(_ result: NWBrowser.Result) {
@@ -137,16 +188,23 @@ public enum BonjourDiscovery {
             }
             let service = BonjourService(name: name, type: normalizedType, txt: txt)
             resolve(result.endpoint, service: service)
+            if BonjourDiscovery.ipv6ResolvedTypes.contains(normalizedType) {
+                resolve(result.endpoint, service: service, version: .v6)
+            }
+            if BonjourDiscovery.hostResolvedTypes.contains(normalizedType), hostTasks[normalizedType]?[name] == nil {
+                let resolver = self.resolver
+                hostTasks[normalizedType, default: [:]][name] = Task { await resolver.resolve(instance: name, type: normalizedType) }
+            }
             if BonjourDiscovery.deviceInfoSourceTypes.contains(normalizedType), deviceInfoTasks[name] == nil {
                 deviceInfoTasks[name] = Task { await BonjourDiscovery.queryDeviceInfo(name: name) }
             }
         }
 
         /// Spojení se otevře jen kvůli resolvování – po získání adresy ho hned zavřeme.
-        private func resolve(_ endpoint: NWEndpoint, service: BonjourService) {
+        private func resolve(_ endpoint: NWEndpoint, service: BonjourService, version: NWProtocolIP.Options.Version = .v4) {
             let parameters: NWParameters = service.type.hasSuffix("_udp") ? .udp : .tcp
             if let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
-                ip.version = .v4
+                ip.version = version
             }
             let connection = NWConnection(to: endpoint, using: parameters)
             connection.stateUpdateHandler = { [weak self, weak connection] state in
@@ -160,6 +218,10 @@ public enum BonjourDiscovery {
                             let ip = IPv4(bytes.reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
                             self.results[ip, default: []].insert(service)
                         }
+                    }
+                    if case let .hostPort(host, _)? = connection.currentPath?.remoteEndpoint,
+                       case let .ipv6(address) = host {
+                        self.ipv6ByName[service.name, default: []].insert(MatterDiscovery.formatIPv6(address.rawValue))
                     }
                     connection.cancel()
                 case .failed, .waiting:
