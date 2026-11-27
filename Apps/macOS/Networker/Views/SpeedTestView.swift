@@ -5,10 +5,37 @@ import SwiftUI
 struct SpeedTestView: View {
     @Environment(AppModel.self) private var model
 
+    @State private var filter: NetworkFilter = .current
+
     private var tester: SpeedTester { model.speedTester }
 
-    /// Výsledek k zobrazení: probíhající test, jinak poslední dokončený.
-    private var shown: SpeedTestResult? { tester.current ?? tester.history.first }
+    /// Které sítě ukazuje historie.
+    enum NetworkFilter: Hashable {
+        case current
+        case all
+        case network(String?)
+    }
+
+    /// Měření v síti, ve které je Mac teď.
+    private var currentNetworkHistory: [SpeedTestResult] {
+        tester.history.filter { $0.networkKey == model.networkKey }
+    }
+
+    private var filteredHistory: [SpeedTestResult] {
+        switch filter {
+        case .current: currentNetworkHistory
+        case .all: tester.history
+        case let .network(key): tester.history.filter { $0.networkKey == key }
+        }
+    }
+
+    /// Sítě z historie kromě aktuální.
+    private var otherNetworkKeys: [String?] {
+        tester.historyNetworkKeys.filter { $0 != model.networkKey }
+    }
+
+    /// Výsledek k zobrazení: probíhající test, jinak poslední dokončený v této síti.
+    private var shown: SpeedTestResult? { tester.current ?? currentNetworkHistory.first }
 
     var body: some View {
         ScrollView {
@@ -25,7 +52,8 @@ struct SpeedTestView: View {
                 if !tester.throughput.isEmpty {
                     liveChart
                 }
-                if tester.history.count > 1 {
+                if !otherNetworkKeys.isEmpty { networkFilterBar }
+                if filteredHistory.count > 1 {
                     historyChart
                 }
                 historyList
@@ -35,6 +63,10 @@ struct SpeedTestView: View {
             .frame(maxWidth: .infinity)
         }
         .background(.background)
+        .onChange(of: tester.historyNetworkKeys) { _, keys in
+            // Vybraná síť zmizela z historie (smazáno) → zpět na aktuální.
+            if case let .network(key) = filter, !keys.contains(key) { filter = .current }
+        }
     }
 
     // MARK: - Hlavní panel s budíkem
@@ -68,9 +100,9 @@ struct SpeedTestView: View {
                         .controlSize(.large)
                     } else {
                         Button {
-                            tester.start(networkKey: model.networkKey)
+                            model.startSpeedTest()
                         } label: {
-                            Label(tester.history.isEmpty ? "Spustit test" : "Měřit znovu", systemImage: "play.fill")
+                            Label(currentNetworkHistory.isEmpty ? "Spustit test" : "Měřit znovu", systemImage: "play.fill")
                                 .frame(minWidth: 110)
                         }
                         .buttonStyle(.borderedProminent)
@@ -104,7 +136,7 @@ struct SpeedTestView: View {
         if let phase = tester.phase {
             return "Měřím – \(phase.label.lowercased())…"
         }
-        if let last = tester.history.first {
+        if let last = currentNetworkHistory.first {
             var parts = ["Měřeno \(last.date.formatted(.relative(presentation: .named)))"]
             if let server = last.server { parts.append("server Cloudflare \(server)") }
             return parts.joined(separator: " · ")
@@ -202,8 +234,26 @@ struct SpeedTestView: View {
 
     // MARK: - Historie
 
+    private var networkFilterBar: some View {
+        HStack {
+            Text("Historie").font(.title3.weight(.semibold))
+            Spacer()
+            Picker("Síť", selection: $filter) {
+                Text("Tato síť – \(model.networkLabel(for: model.networkKey))").tag(NetworkFilter.current)
+                Divider()
+                ForEach(otherNetworkKeys, id: \.self) { key in
+                    Text(model.networkLabel(for: key)).tag(NetworkFilter.network(key))
+                }
+                Divider()
+                Text("Všechny sítě").tag(NetworkFilter.all)
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+        }
+    }
+
     private var historyChart: some View {
-        let results = tester.history.reversed()
+        let results = filteredHistory.reversed()
         return Card(title: "Historie rychlosti") {
             Chart {
                 ForEach(results) { result in
@@ -231,9 +281,15 @@ struct SpeedTestView: View {
             HStack {
                 Text("Předchozí měření").font(.headline)
                 Spacer()
-                if !tester.history.isEmpty {
+                if !filteredHistory.isEmpty {
                     Menu {
-                        Button("Smazat celou historii", role: .destructive) { tester.clearHistory() }
+                        if filter == .all {
+                            Button("Smazat celou historii", role: .destructive) { tester.clearHistory() }
+                        } else {
+                            Button("Smazat měření této sítě", role: .destructive) {
+                                tester.deleteResults(Set(filteredHistory.map(\.id)))
+                            }
+                        }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -242,8 +298,8 @@ struct SpeedTestView: View {
                     .disabled(tester.isRunning)
                 }
             }
-            if tester.history.isEmpty {
-                Label("Zatím žádné měření", systemImage: "speedometer")
+            if filteredHistory.isEmpty {
+                Label(tester.history.isEmpty ? "Zatím žádné měření" : "V této síti zatím žádné měření", systemImage: "speedometer")
                     .foregroundStyle(.secondary)
             } else {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
@@ -254,11 +310,12 @@ struct SpeedTestView: View {
                         Text("Latence").gridColumnAlignment(.trailing)
                         Text("Bufferbloat").gridColumnAlignment(.center)
                         Text("Server")
+                        if filter == .all { Text("Síť") }
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 6)
-                    ForEach(tester.history) { result in
+                    ForEach(filteredHistory) { result in
                         Divider()
                         GridRow {
                             Text(result.date.formatted(date: .abbreviated, time: .shortened))
@@ -269,6 +326,9 @@ struct SpeedTestView: View {
                                 .fontWeight(.semibold)
                                 .foregroundStyle(gradeColor(result.bufferbloatGrade))
                             Text(result.server ?? "–").foregroundStyle(.secondary)
+                            if filter == .all {
+                                Text(model.networkLabel(for: result.networkKey)).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                         .monospacedDigit()
                         .padding(.vertical, 7)

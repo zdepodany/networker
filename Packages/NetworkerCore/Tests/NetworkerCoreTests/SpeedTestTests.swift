@@ -26,4 +26,27 @@ import Testing
         let decoded = try JSONDecoder().decode(SpeedTestResult.self, from: JSONEncoder().encode(result))
         #expect(decoded == result)
     }
+
+    @Test func decodesResultWithoutNetworkName() throws {
+        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","date":0,"downloadMbps":100,"uploadMbps":20,"networkKey":"aa:bb:cc:dd:ee:ff"}"#
+        let result = try JSONDecoder().decode(SpeedTestResult.self, from: Data(json.utf8))
+        #expect(result.networkKey == "aa:bb:cc:dd:ee:ff")
+        #expect(result.networkName == nil)
+    }
+
+    @MainActor @Test func historyPerNetwork() throws {
+        let defaults = try #require(UserDefaults(suiteName: "SpeedTestTests-\(UUID())"))
+        let results = [
+            SpeedTestResult(date: .now, downloadMbps: 1, uploadMbps: 1, networkKey: "b"),
+            SpeedTestResult(date: .now, downloadMbps: 2, uploadMbps: 1, networkKey: "a"),
+            SpeedTestResult(date: .now, downloadMbps: 3, uploadMbps: 1, networkKey: "b"),
+            SpeedTestResult(date: .now, downloadMbps: 4, uploadMbps: 1, networkKey: nil),
+        ]
+        defaults.set(try JSONEncoder().encode(results), forKey: "speedtest.history")
+        let tester = SpeedTester(defaults: defaults)
+        #expect(tester.historyNetworkKeys == ["b", "a", nil])
+
+        tester.deleteResults(Set(results.filter { $0.networkKey == "b" }.map(\.id)))
+        #expect(tester.history.map(\.downloadMbps) == [2, 4])
+    }
 }

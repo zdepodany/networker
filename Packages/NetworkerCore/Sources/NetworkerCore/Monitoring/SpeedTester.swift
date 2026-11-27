@@ -40,7 +40,10 @@ public struct SpeedTestResult: Identifiable, Sendable, Codable, Hashable {
     /// Datacentrum Cloudflare (IATA kód letiště, např. PRG).
     public var server: String?
     public var publicIP: String?
+    /// Síť, ve které se měřilo (MAC brány – viz `DeviceStore.networkKey`).
     public var networkKey: String?
+    /// Název Wi-Fi sítě (SSID) v době měření; u kabelu `nil`.
+    public var networkName: String? = nil
 
     /// Nárůst latence pod zátěží oproti klidu (horší z obou směrů).
     public var latencyIncreaseMs: Double? {
@@ -129,13 +132,13 @@ public final class SpeedTester {
         }
     }
 
-    public func start(networkKey: String?) {
+    public func start(networkKey: String?, networkName: String? = nil) {
         guard task == nil else { return }
         lastError = nil
         throughput = []
         progress = 0
         currentMbps = nil
-        current = SpeedTestResult(date: .now, downloadMbps: 0, uploadMbps: 0, networkKey: networkKey)
+        current = SpeedTestResult(date: .now, downloadMbps: 0, uploadMbps: 0, networkKey: networkKey, networkName: networkName)
         task = Task { [weak self] in
             await self?.run()
             self?.task = nil
@@ -151,6 +154,17 @@ public final class SpeedTester {
     public func deleteResult(_ id: SpeedTestResult.ID) {
         history.removeAll { $0.id == id }
         saveHistory()
+    }
+
+    public func deleteResults(_ ids: Set<SpeedTestResult.ID>) {
+        history.removeAll { ids.contains($0.id) }
+        saveHistory()
+    }
+
+    /// Klíče sítí z historie, od naposledy měřené.
+    public var historyNetworkKeys: [String?] {
+        var seen: Set<String?> = []
+        return history.map(\.networkKey).filter { seen.insert($0).inserted }
     }
 
     public func clearHistory() {

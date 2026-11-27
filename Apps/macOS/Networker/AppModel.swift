@@ -1,3 +1,4 @@
+import CoreWLAN
 import Foundation
 import Network
 import NetworkerCore
@@ -64,6 +65,27 @@ final class AppModel {
         }
         networkKey = UserDefaults.standard.string(forKey: "lastNetworkKey")
         trustedNetworks = Set(UserDefaults.standard.stringArray(forKey: "trustedNetworks") ?? [])
+    }
+
+    // MARK: Test rychlosti
+
+    /// Spustí test rychlosti a označí ho aktuální sítí (a SSID, pokud se měří přes Wi-Fi).
+    func startSpeedTest() {
+        let wifi = CWWiFiClient.shared().interface()
+        let ssid = wifi?.interfaceName == network?.interface ? wifi?.ssid() : nil
+        speedTester.start(networkKey: networkKey, networkName: ssid)
+    }
+
+    /// Čitelný název sítě: SSID z posledního měření v ní, jinak jméno routeru, jinak klíč.
+    func networkLabel(for key: String?) -> String {
+        guard let key else { return "Neznámá síť" }
+        if let ssid = speedTester.history.first(where: { $0.networkKey == key && $0.networkName != nil })?.networkName {
+            return ssid
+        }
+        let gateway = try? container.mainContext.fetch(
+            FetchDescriptor<Device>(predicate: #Predicate { $0.networkKey == key && $0.isGateway })
+        ).first
+        return gateway?.displayName ?? key
     }
 
     func setTrusted(_ trusted: Bool) {
