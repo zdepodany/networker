@@ -7,6 +7,10 @@ struct DeviceDetailView: View {
     @Environment(AppModel.self) private var model
     @Bindable var device: Device
     @State private var confirmDelete = false
+    /// Nalezené webové rozhraní (zjišťuje se při otevření detailu).
+    @State private var webInterface: URL?
+    @State private var wakeMessage: String?
+    @State private var wakeFailed = false
 
     var body: some View {
         ScrollView {
@@ -14,6 +18,7 @@ struct DeviceDetailView: View {
                 header
                 if !device.isKnown { unknownBanner }
                 networkSection
+                if canWake || webInterface != nil { actionsSection }
                 if device.isThisDevice { thisMacWiFiSection }
                 if let networks = model.wifiByDevice[device.id], !networks.isEmpty { broadcastSection(networks) }
                 if device.isMatterNode || device.threadNetworkName != nil || device.matterVendorID != nil { matterSection }
@@ -30,6 +35,13 @@ struct DeviceDetailView: View {
             }
             .padding(18)
         }
+        .task(id: "\(device.ipAddress)|\(device.isOnline)") {
+            webInterface = nil
+            guard device.isOnline, !device.isThisDevice, !device.isMatterNode,
+                  let ip = IPv4(device.ipAddress) else { return }
+            webInterface = await WebInterface.find(ip)
+        }
+        .onChange(of: device.id) { wakeMessage = nil }
         .confirmationDialog("Zapomenout \(device.displayName)?", isPresented: $confirmDelete) {
             Button("Zapomenout", role: .destructive) {
                 context.delete(device)
@@ -164,6 +176,57 @@ struct DeviceDetailView: View {
         if device.isOnline, let latency = device.lastLatencyMs, !device.isThisDevice {
             DetailRow("Latence", latency.latencyText)
             }
+    }
+
+    // MARK: - Akce
+
+    /// MAC, na kterou má smysl poslat magic packet. Za extenderem patří MAC extenderu,
+    /// Mac sám sebe nebudí a router nespí.
+    private var wakeMAC: MACAddress? {
+        guard !device.isThisDevice, !device.isGateway, !device.isMatterNode, !device.isBehindExtender,
+              let mac = device.macAddress.flatMap(MACAddress.init), !mac.isPrivacyPlaceholder else { return nil }
+        return mac
+    }
+
+    private var canWake: Bool { wakeMAC != nil }
+
+    private var actionsSection: some View {
+        DetailSection("Akce") {
+            HStack(spacing: 8) {
+                if let webInterface {
+                    Button("Webové rozhraní", systemImage: "safari") { NSWorkspace.shared.open(webInterface) }
+                        .help(webInterface.absoluteString)
+                }
+                if let mac = wakeMAC {
+                    Button("Probudit", systemImage: "power") { wake(mac) }
+                        .help("Wake-on-LAN – pošle do sítě magic packet pro \(mac)")
+                }
+            }
+            .controlSize(.small)
+            if let wakeMessage {
+                Text(wakeMessage)
+                    .font(.caption)
+                    .foregroundStyle(wakeFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            } else if canWake, !device.isOnline {
+                Text("Probuzení funguje, jen pokud má zařízení Wake-on-LAN zapnuté (typicky počítače a NAS připojené kabelem).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func wake(_ mac: MACAddress) {
+        do {
+            try WakeOnLAN.wake(mac, subnet: model.network?.subnet)
+            wakeFailed = false
+            wakeMessage = "Magic packet odeslán. Za chvíli se síť znovu proskenuje – pokud se zařízení probudilo, objeví se online."
+            Task {
+                try? await Task.sleep(for: .seconds(20))
+                await model.scan()
+            }
+        } catch {
+            wakeFailed = true
+            wakeMessage = error.localizedDescription
+        }
     }
 
     // MARK: - Wi-Fi

@@ -44,6 +44,8 @@ Dvě části: Swift package `Packages/NetworkerCore` (veškerá logika, sdílen�
 - Matter uzly (`_matter._tcp`): hostname a adresy se dohledávají přes `dns-sd -L`/`-G` (`MatterDiscovery`). Uzel s IPv4, MAC v hostname nebo IPv6 shodnou s border routerem (`_meshcop._udp`) se přidá jako služba k IPv4 zařízení; zbytek (Thread) se ukládá jako samostatné `Device` s `matterHostname`, identita = instance `<fabric>-<node>` v `matterInstances`, `ipAddress` je IPv6. Na mapě visí na border routeru. Výrobce/produkt/typ přichází jen z `_matterc._udp` (režim párování) se stejným hostname a ukládá se natrvalo (`matterVendorID` …).
 - Nové vlastnosti `@Model Device` přidávat s výchozí hodnotou (`= nil` / `= false`), aby prošla lehká migrace existujícího úložiště.
 
+**Akce (`Actions/`):** `WakeOnLAN` posílá magic packet broadcastem podsítě i 255.255.255.255 (ne pro zařízení za extenderem – jejich MAC patří extenderu). `WebInterface` při otevření detailu zkouší TCP porty 80/443/8080/8443 a nabídne odkaz.
+
 **Ostatní stav:** historie latence jen v paměti (poslední hodina), historie testů rychlosti v UserDefaults (`speedtest.history`), důvěryhodné sítě a poslední `networkKey` v UserDefaults. Test rychlosti používá `speed.cloudflare.com` (`__down`/`__up`, max. 50 MB na požadavek).
 
 **Data:** `Resources/oui.tsv` (MAC prefix 6/7/9 hex znaků pro MA-L/MA-M/MA-S → výrobce, zdroj Wireshark `manuf`) , `apple-models.tsv` (model identifier → marketingový název) a `matter-vendors.tsv` / `matter-products.tsv` (Matter vendor ID a `VID:PID` → výrobce, produkt, device type; zdroj CSA DCL). Ruční doplňky Apple modelů jsou v `APPLE_EXTRA` ve skriptu – soubory needitovat ručně.
