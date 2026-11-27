@@ -3,18 +3,13 @@
 ## Verze OS
 
 ### PS5 – verze systémového softwaru
-PS5 odpovídá na discovery protokol Remote Play (DDP) a podle open-source klientů (chiaki, pyremoteplay)
-posílá v odpovědi pole `system-version`.
+DDP dotaz (`PlayStationDiscovery`) už běží a slouží k detekci klidového režimu (`620 Server Standby`).
+Pole `system-version` se ukládá surově do `Device.playStationSystemVersion` a v detailu se ukazuje jako
+„Systémový software“.
 
-- Dotaz: UDP unicast na port **9302** (PS4: 987), payload
-  `SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n`.
-- Očekávaná odpověď: `HTTP/1.1 200 Ok` (zapnutá) / `620 Server Standby` (klidový režim) + řádky `host-type:PS5`,
-  `host-name:…`, `system-version:…`.
-- **Před implementací ověřit na skutečné konzoli:** formát `system-version` (např. `07020001`) a jak se převádí
-  na verzi v menu PS5 (Nastavení → Systém → Systémový software). Porovnat s tím, co konzole ukazuje.
-- 27. 11. 2026 konzole (192.168.1.114, MAC Sony Interactive) neodpovídala ani na ping – byla vypnutá nebo
-  v klidovém režimu bez síťových funkcí. Zkusit znovu se zapnutou konzolí.
-- Zařadit dotaz jen pro zařízení s výrobcem Sony Interactive (MAC OUI), ne broadcast na celou síť.
+- 27. 11. 2026 konzole v klidovém režimu poslala `system-version:14230000`.
+- **Ověřit:** porovnat s verzí v menu PS5 (Nastavení → Systém → Systémový software) a podle toho
+  hodnotu převádět na čitelnou verzi (a případně ji zapisovat do `osVersion` / `osName = "PS5"`).
 
 ### Samsung TV – číslo verze softwaru
 Tizen se už zjišťuje z UPnP `sec:ProductCap` (`Tizen,Y2025` → Tizen 9.0). AirPlay TXT navíc obsahuje

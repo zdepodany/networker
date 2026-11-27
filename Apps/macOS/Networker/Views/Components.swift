@@ -8,6 +8,8 @@ struct DeviceIcon: View {
     var size: CGFloat = 28
     /// Zařízení v Thread síti – v pravém dolním rohu dostane odznak.
     var isThread = false
+    /// Klidový režim (PlayStation) – v pravém horním rohu dostane měsíc.
+    var isAsleep = false
 
     var body: some View {
         ZStack {
@@ -25,8 +27,29 @@ struct DeviceIcon: View {
                     .offset(x: size * 0.08, y: size * 0.08)
             }
         }
-        .saturation(isOnline ? 1 : 0)
-        .opacity(isOnline ? 1 : 0.55)
+        .saturation(isOnline ? (isAsleep ? 0.5 : 1) : 0)
+        .opacity(isOnline ? (isAsleep ? 0.8 : 1) : 0.55)
+        .overlay(alignment: .topTrailing) {
+            if isAsleep && isOnline {
+                SleepBadge(size: max(11, size * 0.42))
+                    .offset(x: size * 0.08, y: -size * 0.08)
+            }
+        }
+    }
+}
+
+/// Odznak klidového režimu – měsíc na tmavém kruhu.
+struct SleepBadge: View {
+    var size: CGFloat = 14
+
+    var body: some View {
+        Image(systemName: "moon.fill")
+            .font(.system(size: size * 0.55, weight: .bold))
+            .foregroundStyle(.yellow)
+            .frame(width: size, height: size)
+            .background(Color.indigo, in: Circle())
+            .overlay(Circle().strokeBorder(.white, lineWidth: max(1, size * 0.09)))
+            .help("Klidový režim")
     }
 }
 
@@ -50,13 +73,19 @@ struct ThreadBadge: View {
 
 struct StatusDot: View {
     let isOnline: Bool
+    var isAsleep = false
     var size: CGFloat = 8
+
+    private var color: Color {
+        guard isOnline else { return .secondary.opacity(0.5) }
+        return isAsleep ? .indigo : .green
+    }
 
     var body: some View {
         Circle()
-            .fill(isOnline ? Color.green : Color.secondary.opacity(0.5))
+            .fill(color)
             .frame(width: size, height: size)
-            .shadow(color: isOnline ? .green.opacity(0.6) : .clear, radius: 3)
+            .shadow(color: isOnline ? color.opacity(0.6) : .clear, radius: 3)
     }
 }
 

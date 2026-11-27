@@ -51,6 +51,10 @@ public final class Device {
     public var matterDeviceType: Int? = nil
     public var matterDeviceName: String? = nil
     public var isOnline: Bool
+    /// Online, ale v klidovém režimu (PlayStation odpověděla `620 Server Standby`).
+    public var isAsleep: Bool = false
+    /// Verze systému PlayStation tak, jak ji posílá DDP (formát zatím neověřený).
+    public var playStationSystemVersion: String? = nil
     public var missedScans: Int
     public var lastLatencyMs: Double?
     public var firstSeen: Date
@@ -158,6 +162,12 @@ public final class Device {
         guard let osVersion else { return nil }
         let platform = osName ?? AppleOSPlatform.name(modelIdentifier: modelIdentifier, kind: DeviceKind(rawValue: kindRaw))
         return (osVersionIsEstimate ? "≈ " : "") + "\(platform) \(osVersion)"
+    }
+
+    /// Stav do seznamu a detailu.
+    public var statusText: String {
+        if isOnline { return isAsleep ? "Klidový režim" : "Online" }
+        return "Naposledy \(lastSeen.formatted(.relative(presentation: .named)))"
     }
 
     /// Číselné řazení IP adres.

@@ -17,6 +17,8 @@ public struct DiscoveredHost: Hashable, Sendable, Identifiable {
     public var isExtender = false
     /// Výrobce/produkt/typ z Matter commissionable záznamu (jen v režimu párování).
     public var matterInfo: MatterCommissionable?
+    /// Odpověď PlayStation na DDP dotaz (zapnutá / klidový režim).
+    public var playStation: PlayStationStatus?
 
     public init(ip: IPv4) {
         self.ip = ip
@@ -36,6 +38,7 @@ public struct DiscoveredHost: Hashable, Sendable, Identifiable {
         if let name = services.first(where: { !$0.type.hasPrefix("_raop") && !$0.type.hasPrefix("_sleep") && !$0.type.hasPrefix("_meshcop") && !$0.type.hasPrefix("_matter") })?.name {
             return name
         }
+        if let name = playStation?.hostName { return name }
         if let hostname { return hostname.replacingOccurrences(of: ".local", with: "") }
         return nil
     }
@@ -52,7 +55,7 @@ public struct DiscoveredHost: Hashable, Sendable, Identifiable {
                 if !value.isEmpty, value != "Unknown" { return value }
             }
         }
-        return upnp?.modelName
+        return upnp?.modelName ?? playStation?.hostType
     }
 
     /// Hlášená verze OS: přesná z `osvers`/`ov` (Apple TV, HomePod), hlavní verze macOS z `osxvers` (`_device-info`),

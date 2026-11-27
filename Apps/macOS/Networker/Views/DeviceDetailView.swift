@@ -56,7 +56,7 @@ struct DeviceDetailView: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: 72, isThread: device.isThread)
+            DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: 72, isThread: device.isThread, isAsleep: device.isAsleep)
                 .shadow(color: device.kind.color.opacity(0.4), radius: 14, y: 4)
             TextField("Název", text: Binding(
                 get: { device.customName ?? "" },
@@ -66,8 +66,8 @@ struct DeviceDetailView: View {
                 .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
             HStack(spacing: 6) {
-                StatusDot(isOnline: device.isOnline)
-                Text(device.isOnline ? "Online" : "Naposledy \(device.lastSeen.formatted(.relative(presentation: .named)))")
+                StatusDot(isOnline: device.isOnline, isAsleep: device.isAsleep)
+                Text(device.statusText)
                     .font(.callout).foregroundStyle(.secondary)
             }
             Picker("Typ", selection: Binding(
@@ -308,6 +308,10 @@ struct DeviceDetailView: View {
                     .help(device.osVersionIsEstimate
                           ? "Odhad podle verze AirPlay/Rapport – zařízení verzi systému přímo nehlásí."
                           : "Verze hlášená zařízením (Bonjour / UPnP).")
+            }
+            if let version = device.playStationSystemVersion {
+                DetailRow("Systémový software", version)
+                    .help("Hodnota system-version z Remote Play discovery – převod na verzi z menu konzole zatím není ověřený.")
             }
             if let server = device.upnpServer { DetailRow("UPnP server", server) }
             DetailRow("Poprvé viděno", device.firstSeen.formatted(date: .abbreviated, time: .shortened))

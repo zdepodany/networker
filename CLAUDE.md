@@ -44,6 +44,8 @@ Dvě části: Swift package `Packages/NetworkerCore` (veškerá logika, sdílen�
 - Matter uzly (`_matter._tcp`): hostname a adresy se dohledávají přes `dns-sd -L`/`-G` (`MatterDiscovery`). Uzel s IPv4, MAC v hostname nebo IPv6 shodnou s border routerem (`_meshcop._udp`) se přidá jako služba k IPv4 zařízení; zbytek (Thread) se ukládá jako samostatné `Device` s `matterHostname`, identita = instance `<fabric>-<node>` v `matterInstances`, `ipAddress` je IPv6. Na mapě visí na border routeru. Výrobce/produkt/typ přichází jen z `_matterc._udp` (režim párování) se stejným hostname a ukládá se natrvalo (`matterVendorID` …).
 - Nové vlastnosti `@Model Device` přidávat s výchozí hodnotou (`= nil` / `= false`), aby prošla lehká migrace existujícího úložiště.
 
+**PlayStation:** zařízením s výrobcem Sony Interactive (včetně starých ARP záznamů – konzole v klidu nereaguje na ping) posílá `PlayStationDiscovery` DDP dotaz na UDP 9302/987. `620 Server Standby` → zařízení je online s `Device.isAsleep` (měsíc na ikoně, „Klidový režim“). Funguje jen se zapnutým „Zůstat připojeno k internetu“ v klidovém režimu konzole.
+
 **Akce (`Actions/`):** `WakeOnLAN` posílá magic packet broadcastem podsítě i 255.255.255.255 (ne pro zařízení za extenderem – jejich MAC patří extenderu). `WebInterface` při otevření detailu zkouší TCP porty 80/443/8080/8443 a nabídne odkaz.
 
 **Ostatní stav:** historie latence jen v paměti (poslední hodina), historie testů rychlosti v UserDefaults (`speedtest.history`, každé měření nese `networkKey` a SSID; UI ukazuje jen aktuální síť, ostatní přes filtr), důvěryhodné sítě a poslední `networkKey` v UserDefaults. Test rychlosti používá `speed.cloudflare.com` (`__down`/`__up`, max. 50 MB na požadavek).

@@ -97,6 +97,8 @@ public actor NetworkScanner {
             if let mac = hosts[ip]?.mac { hosts[ip]?.vendor = vendors.vendor(for: mac) }
         }
 
+        await probePlayStations(in: &hosts, arp: arp, network: network)
+
         let sortedHosts = hosts.values.sorted { $0.ip < $1.ip }
         return ScanResult(
             network: network,
@@ -141,6 +143,38 @@ public actor NetworkScanner {
             hosts[owner] = host
         }
         return remaining
+    }
+
+    // MARK: - PlayStation
+
+    /// DDP dotaz konzolím Sony. Kandidáti jsou i ze starých ARP záznamů – konzole v klidovém režimu
+    /// nereaguje na ping, ale na DDP ano (pokud má v klidu zapnuté síťové funkce).
+    private func probePlayStations(in hosts: inout [IPv4: DiscoveredHost], arp: [ARPEntry], network: LocalNetworkInfo) async {
+        let vendors = VendorDatabase.shared
+        var candidates: [IPv4: MACAddress] = [:]
+        for entry in arp where !entry.isLocal && PlayStationDiscovery.isCandidate(vendor: vendors.vendor(for: entry.mac)) {
+            candidates[entry.ip] = entry.mac
+        }
+        for host in hosts.values where PlayStationDiscovery.isCandidate(vendor: host.vendor) {
+            if let mac = host.mac { candidates[host.ip] = mac }
+        }
+        guard !candidates.isEmpty else { return }
+
+        let results = await withTaskGroup(of: (IPv4, PlayStationStatus?).self) { group in
+            for ip in candidates.keys { group.addTask { (ip, await PlayStationDiscovery.probe(ip)) } }
+            var results: [IPv4: PlayStationStatus] = [:]
+            for await (ip, status) in group { if let status { results[ip] = status } }
+            return results
+        }
+        for (ip, status) in results {
+            var h = hosts[ip] ?? DiscoveredHost(ip: ip)
+            h.playStation = status
+            if h.mac == nil, let mac = candidates[ip] {
+                h.mac = mac
+                h.vendor = vendors.vendor(for: mac)
+            }
+            hosts[ip] = h
+        }
     }
 
     // MARK: - Extendery

@@ -363,7 +363,8 @@ private struct ConnectionsCanvas: View {
                     let dash: [CGFloat] = device.isThread ? [5, 4] : []
                     context.stroke(path, with: shading, style: StrokeStyle(lineWidth: isHighlighted ? 2.5 : 1.2, lineCap: .round, dash: dash))
 
-                    // „Pakety“ putující od routeru k zařízení.
+                    // „Pakety“ putující od routeru k zařízení – spící zařízení nekomunikuje.
+                    guard !device.isAsleep else { continue }
                     let speed = 0.25 + Double(index % 5) * 0.04
                     let phase = (time * speed + Double(index) * 0.37).truncatingRemainder(dividingBy: 1)
                     let dot = CGPoint(x: center.x + (point.x - center.x) * phase, y: center.y + (point.y - center.y) * phase)
@@ -397,7 +398,7 @@ private struct TopologyNode: View {
                     .stroke(device.kind.color, lineWidth: 2.5)
                     .frame(width: size + 10, height: size + 10)
             }
-            DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: size, isThread: device.isThread)
+            DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: size, isThread: device.isThread, isAsleep: device.isAsleep)
                 .shadow(color: device.isOnline ? device.kind.color.opacity(isHovered ? 0.6 : 0.3) : .clear, radius: isHovered ? 12 : 6, y: 2)
 
             if !device.isKnown {
@@ -414,7 +415,9 @@ private struct TopologyNode: View {
                     .font(.caption.weight(.medium))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                if let latency = device.lastLatencyMs, device.isOnline, !device.isThisDevice {
+                if device.isOnline, device.isAsleep {
+                    Text("klidový režim").font(.caption2).foregroundStyle(.secondary)
+                } else if let latency = device.lastLatencyMs, device.isOnline, !device.isThisDevice {
                     Text(latency.latencyText)
                         .font(.caption2)
                         .foregroundStyle(.secondary)

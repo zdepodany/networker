@@ -39,7 +39,7 @@ struct DeviceListView: View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             TableColumn("Zařízení", value: \Device.displayName) { device in
                 HStack(spacing: 10) {
-                    DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: 28, isThread: device.isThread)
+                    DeviceIcon(kind: device.kind, isOnline: device.isOnline, size: 28, isThread: device.isThread, isAsleep: device.isAsleep)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text(device.displayName).fontWeight(.medium)
@@ -57,8 +57,8 @@ struct DeviceListView: View {
 
             TableColumn("Stav", value: \Device.lastSeen) { device in
                 HStack(spacing: 6) {
-                    StatusDot(isOnline: device.isOnline)
-                    Text(device.isOnline ? "Online" : device.lastSeen.formatted(.relative(presentation: .named)))
+                    StatusDot(isOnline: device.isOnline, isAsleep: device.isAsleep)
+                    Text(device.isOnline ? (device.isAsleep ? "Klidový režim" : "Online") : device.lastSeen.formatted(.relative(presentation: .named)))
                         .foregroundStyle(device.isOnline ? .primary : .secondary)
                 }
             }

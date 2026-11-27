@@ -257,6 +257,7 @@ public enum DeviceStore {
             device.missedScans += 1
             if device.isOnline, device.missedScans >= offlineAfterMissedScans {
                 device.isOnline = false
+                device.isAsleep = false
                 device.lastLatencyMs = nil
                 device.events.append(PresenceEvent(date: now, isOnline: false, ipAddress: device.ipAddress))
                 summary.wentOffline.append(device.id)
@@ -292,6 +293,7 @@ public enum DeviceStore {
         let devices = (try? context.fetch(descriptor)) ?? []
         for device in devices {
             device.isOnline = false
+            device.isAsleep = false
             device.lastLatencyMs = nil
             device.events.append(PresenceEvent(date: date, isOnline: false, ipAddress: device.ipAddress))
         }
@@ -375,6 +377,9 @@ public enum DeviceStore {
             device.serviceNames = Array(Set(host.services.map(\.name))).sorted()
         }
         if let network = host.threadNetworks.first { device.threadNetworkName = network.name }
+        // Klidový režim zná jen DDP; jakákoli jiná odpověď (ping bez DDP) znamená, že zařízení nespí.
+        device.isAsleep = host.playStation?.isStandby ?? false
+        if let version = host.playStation?.systemVersion { device.playStationSystemVersion = version }
         if let upnp = host.upnp {
             device.upnpManufacturer = upnp.manufacturer ?? device.upnpManufacturer
             device.upnpModel = upnp.modelName ?? device.upnpModel
