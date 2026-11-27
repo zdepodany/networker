@@ -1,6 +1,7 @@
 import Foundation
 
-/// Výrobce podle OUI prefixu MAC adresy (IEEE MA-L registr, přibalený v `oui.tsv`).
+/// Výrobce podle prefixu MAC adresy. `oui.tsv` obsahuje registry IEEE MA-L (24 bit),
+/// MA-M (28 bit) a MA-S/IAB (36 bit) – generuje ho `scripts/update_device_data.py`.
 public final class VendorDatabase: Sendable {
     public static let shared = VendorDatabase()
 
@@ -14,7 +15,7 @@ public final class VendorDatabase: Sendable {
             return
         }
         var map: [String: String] = [:]
-        map.reserveCapacity(41_000)
+        map.reserveCapacity(60_000)
         for line in text.split(separator: "\n") {
             guard let tab = line.firstIndex(of: "\t") else { continue }
             map[String(line[..<tab])] = String(line[line.index(after: tab)...])
@@ -24,7 +25,12 @@ public final class VendorDatabase: Sendable {
 
     public func vendor(for mac: MACAddress) -> String? {
         guard !mac.isLocallyAdministered else { return nil }
-        return vendors[mac.ouiPrefix].map(Self.prettify)
+        // Nejdelší shoda vyhrává: bloky MA-S/MA-M leží uvnitř MA-L bloků registrovaných IEEE.
+        let hex = mac.hexString
+        for length in [9, 7, 6] {
+            if let name = vendors[String(hex.prefix(length))] { return Self.prettify(name) }
+        }
+        return nil
     }
 
     /// „Apple, Inc.“ → „Apple“, „Samsung Electronics Co.,Ltd“ → „Samsung Electronics“ …

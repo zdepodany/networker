@@ -22,6 +22,24 @@ public enum DeviceClassifier {
             if model.hasPrefix("mac") || model.hasPrefix("imac") { return .computer }
         }
 
+        // Model Google zařízení (TXT `md` u `_googlecast`) – reproduktory se jinak tváří jako TV.
+        let speakerModels = ["google home", "nest mini", "nest audio", "home mini", "home max", "nest wifi point"]
+        if speakerModels.contains(where: model.contains) { return .speaker }
+
+        // 1b) Kategorie HomeKit příslušenství.
+        if let category = host.homeKitCategory {
+            switch category {
+            case 17, 18: return .camera // IP kamera, video zvonek
+            case 21: return .airConditioner
+            case 31, 35, 36: return .tv // televize, set-top box, streamovací stick
+            case 33: return .router
+            case 34: return .speaker // AV receiver
+            case 16: return .extender
+            case 2...30, 32: return .smartHome
+            default: break
+            }
+        }
+
         // Herní konzole se ohlašují jako Spotify/DLNA přijímače – výrobce je spolehlivější než služby.
         if vendor.contains("sony interactive") || vendor.contains("nintendo") { return .gameConsole }
 

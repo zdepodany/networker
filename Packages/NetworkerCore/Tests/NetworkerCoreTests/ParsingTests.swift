@@ -103,6 +103,31 @@ struct ParsingTests {
         #expect(VendorDatabase.shared.vendor(for: try #require(MACAddress("c4:f7:c1:6d:19:7b"))) == "Apple")
         #expect(VendorDatabase.shared.vendor(for: try #require(MACAddress("92:54:ec:1a:2b:3c"))) == nil)
         #expect(VendorDatabase.prettify("Samsung Electronics Co.,Ltd") == "Samsung Electronics")
+        // MA-S (36 bit) uvnitř bloku 70:B3:D5 registrovaného IEEE – musí vyhrát nejdelší prefix.
+        #expect(VendorDatabase.shared.vendor(for: try #require(MACAddress("70:b3:d5:00:10:01"))) == "SOREDI touch systems")
+        // MA-M (28 bit).
+        #expect(VendorDatabase.shared.vendor(for: try #require(MACAddress("00:55:da:01:02:03"))) == "Shinko Technos co.,ltd.")
+    }
+
+    @Test func appleModelNames() {
+        #expect(AppleModels.shared.name(for: "MacBookPro18,3") == "MacBook Pro (14-inch, 2021)")
+        #expect(AppleModels.shared.name(for: "AudioAccessory5,1") == "HomePod mini")
+        #expect(AppleModels.shared.name(for: "Neznámý1,1") == nil)
+    }
+
+    @Test func txtModelsAndHomeKitCategory() throws {
+        var printer = DiscoveredHost(ip: try #require(IPv4("192.168.1.60")))
+        printer.services = [BonjourService(name: "Tiskárna", type: "_ipp._tcp", txt: ["product": "(HP LaserJet Pro M404dn)"])]
+        #expect(printer.modelIdentifier == "HP LaserJet Pro M404dn")
+
+        var nest = DiscoveredHost(ip: try #require(IPv4("192.168.1.61")))
+        nest.services = [BonjourService(name: "Kuchyň", type: "_googlecast._tcp", txt: ["md": "Google Nest Mini", "fn": "Kuchyň"])]
+        #expect(DeviceClassifier.classify(nest) == .speaker)
+
+        var camera = DiscoveredHost(ip: try #require(IPv4("192.168.1.62")))
+        camera.services = [BonjourService(name: "Vchod", type: "_hap._tcp", txt: ["ci": "17"])]
+        #expect(camera.homeKitCategory == 17)
+        #expect(DeviceClassifier.classify(camera) == .camera)
     }
 
     @Test func classification() throws {

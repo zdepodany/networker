@@ -30,6 +30,11 @@ public struct MACAddress: Hashable, Sendable, Codable, CustomStringConvertible {
         bytes.prefix(3).map { String(format: "%02X", $0) }.joined()
     }
 
+    /// Celá adresa jako hex bez oddělovačů, velkými písmeny (`C4F7C16D197B`).
+    public var hexString: String {
+        bytes.map { String(format: "%02X", $0) }.joined()
+    }
+
     /// Lokálně administrovaná adresa – typicky „soukromá Wi-Fi adresa“ (iOS, macOS, Android).
     public var isLocallyAdministered: Bool { bytes[0] & 0x02 != 0 }
 

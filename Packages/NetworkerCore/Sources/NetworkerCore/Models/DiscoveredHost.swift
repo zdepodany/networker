@@ -38,13 +38,26 @@ public struct DiscoveredHost: Hashable, Sendable, Identifiable {
         return nil
     }
 
-    /// Apple model identifier z TXT záznamů (např. `AppleTV11,1`, `MacBookPro18,3`).
+    /// Model z TXT záznamů – Apple model identifier (`AppleTV11,1`, `MacBookPro18,3`),
+    /// model Chromecastu (`md`), tiskárny (`ty`, `product`) nebo z UPnP popisu.
+    /// Klíče jsou seřazené podle spolehlivosti napříč všemi službami.
     public var modelIdentifier: String? {
-        for service in services {
-            if let model = service.txt["model"] ?? service.txt["rpMd"] ?? service.txt["am"], !model.isEmpty {
-                return model
+        for key in ["model", "rpMd", "am", "md", "ty", "product"] {
+            for service in services {
+                guard var value = service.txt[key]?.trimmingCharacters(in: .whitespaces) else { continue }
+                // IPP `product` je v závorkách: „(HP LaserJet Pro M404dn)“.
+                if key == "product" { value = value.trimmingCharacters(in: CharacterSet(charactersIn: "()")) }
+                if !value.isEmpty, value != "Unknown" { return value }
             }
         }
         return upnp?.modelName
+    }
+
+    /// Kategorie příslušenství HomeKit (`ci` v TXT `_hap`), např. 17 = IP kamera.
+    public var homeKitCategory: Int? {
+        services.lazy
+            .filter { $0.type.hasPrefix("_hap.") }
+            .compactMap { $0.txt["ci"].flatMap { Int($0) } }
+            .first
     }
 }

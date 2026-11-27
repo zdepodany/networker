@@ -16,6 +16,7 @@ let package = Package(
             name: "NetworkerCore",
             resources: [
                 .copy("Resources/oui.tsv"),
+                .copy("Resources/apple-models.tsv"),
             ]
         ),
         .testTarget(

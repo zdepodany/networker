@@ -177,7 +177,10 @@ struct DeviceDetailView: View {
     private var identificationSection: some View {
         DetailSection("Identifikace") {
             DetailRow("Výrobce", device.vendor ?? device.upnpManufacturer ?? "Neznámý")
-            if let model = device.upnpModel ?? device.modelIdentifier { DetailRow("Model", model) }
+            if let model = device.modelDescription { DetailRow("Model", model) }
+            if let identifier = device.modelIdentifier, identifier != device.modelDescription {
+                DetailRow("Identifikátor", identifier)
+            }
             if let server = device.upnpServer { DetailRow("UPnP server", server) }
             DetailRow("Poprvé viděno", device.firstSeen.formatted(date: .abbreviated, time: .shortened))
             Toggle("Známé zařízení", isOn: $device.isKnown)

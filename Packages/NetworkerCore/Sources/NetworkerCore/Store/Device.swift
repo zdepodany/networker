@@ -102,8 +102,15 @@ public final class Device {
         var parts: [String] = []
         if isBehindExtender { parts.append("Přes extender") }
         else if let vendor { parts.append(vendor) } else if hasPrivateMAC { parts.append("Soukromá MAC adresa") }
-        if let model = upnpModel ?? modelIdentifier { parts.append(model) }
+        if let modelDescription { parts.append(modelDescription) }
         return parts.joined(separator: " · ")
+    }
+
+    /// Čitelný název modelu – Apple identifier přeložený na marketingový název.
+    public var modelDescription: String? {
+        if let upnpModel, !upnpModel.isEmpty { return upnpModel }
+        guard let modelIdentifier else { return nil }
+        return AppleModels.shared.name(for: modelIdentifier) ?? modelIdentifier
     }
 
     /// Číselné řazení IP adres.
