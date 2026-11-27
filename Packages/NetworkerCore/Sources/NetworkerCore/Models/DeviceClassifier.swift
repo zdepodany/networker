@@ -67,6 +67,8 @@ public enum DeviceClassifier {
             ("hikvision", .camera), ("ezviz", .camera), ("dahua", .camera), ("ubiquiti", .accessPoint),
             ("lg electronics", .tv), ("tcl", .tv), ("hisense", .tv), ("roku", .tv),
             ("intel", .computer), ("dell", .computer), ("lenovo", .computer), ("asustek", .computer), ("micro-star", .computer),
+            // Liteon dodává Wi-Fi moduly do notebooků (Dell, HP, Acer, Lenovo).
+            ("liteon", .computer), ("lite-on", .computer),
             ("tp-link", .accessPoint), ("netgear", .accessPoint), ("mikrotik", .accessPoint), ("routerboard", .accessPoint), ("zyxel", .accessPoint),
         ]
         for (needle, kind) in vendorRules where vendor.contains(needle) { return kind }
