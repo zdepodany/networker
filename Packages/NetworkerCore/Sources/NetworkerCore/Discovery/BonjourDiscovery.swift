@@ -27,7 +27,7 @@ public enum BonjourDiscovery {
     /// Typy, které hledáme. Musí odpovídat `NSBonjourServices` v Info.plist aplikace.
     public static let serviceTypes: [String] = [
         "_airplay._tcp", "_raop._tcp", "_companion-link._tcp", "_apple-mobdev2._tcp",
-        "_hap._tcp", "_hap._udp", "_matter._tcp", "_meshcop._udp", "_sleep-proxy._udp",
+        "_hap._tcp", "_hap._udp", "_matter._tcp", "_matterc._udp", "_meshcop._udp", "_sleep-proxy._udp",
         "_googlecast._tcp", "_spotify-connect._tcp", "_sonos._tcp", "_amzn-wplay._tcp", "_androidtvremote2._tcp",
         "_ipp._tcp", "_ipps._tcp", "_printer._tcp", "_pdl-datastream._tcp", "_scanner._tcp", "_uscan._tcp",
         "_smb._tcp", "_afpovertcp._tcp", "_nfs._tcp", "_ssh._tcp", "_sftp-ssh._tcp", "_rfb._tcp",
@@ -85,19 +85,32 @@ public enum BonjourDiscovery {
 
     /// Typy, u kterých přes `dns-sd` dohledáváme hostname a adresy (Thread zařízení nemají IPv4).
     /// Jen ASCII jména instancí – `dns-sd -L` spuštěný z procesu jméno s diakritikou nenajde.
-    static let hostResolvedTypes: Set<String> = ["_matter._tcp"]
+    static let hostResolvedTypes: Set<String> = ["_matter._tcp", "_matterc._udp"]
     /// Typy, u kterých zjišťujeme i IPv6 adresu (border routery – Matter bridge v nich se ohlašuje jen přes IPv6).
     static let ipv6ResolvedTypes: Set<String> = ["_meshcop._udp"]
 
-    /// Seskupí dohledané Matter instance podle hostname.
-    static func matterNodes(from resolutions: [String: HostResolution]) -> [MatterNode] {
-        var byHost: [String: (instances: [String], resolution: HostResolution)] = [:]
+    /// Seskupí dohledané Matter instance podle hostname. Commissionable záznam (`_matterc._udp`,
+    /// jen v režimu párování) má stejný hostname jako operační – doplní výrobce, produkt a typ zařízení.
+    static func matterNodes(
+        from resolutions: [String: HostResolution],
+        commissionable: [String: HostResolution] = [:],
+        commissionableTXT: [String: [String: String]] = [:]
+    ) -> [MatterNode] {
+        var byHost: [String: (instances: [String], resolution: HostResolution, info: MatterCommissionable?)] = [:]
         for (instance, resolution) in resolutions {
             let key = resolution.hostname.uppercased()
-            byHost[key, default: ([], resolution)].instances.append(instance)
+            byHost[key, default: ([], resolution, nil)].instances.append(instance)
+        }
+        for (instance, resolution) in commissionable {
+            let key = resolution.hostname.uppercased()
+            guard let info = commissionableTXT[instance].flatMap(MatterCommissionable.init(txt:)) else { continue }
+            byHost[key, default: ([], resolution, nil)].info = info
         }
         return byHost.map { key, value in
-            MatterNode(hostname: key, instances: value.instances, ipv4: value.resolution.ipv4, ipv6: value.resolution.ipv6)
+            MatterNode(
+                hostname: key, instances: value.instances,
+                ipv4: value.resolution.ipv4, ipv6: value.resolution.ipv6, commissionable: value.info
+            )
         }
         .sorted { $0.hostname < $1.hostname }
     }
@@ -123,6 +136,8 @@ public enum BonjourDiscovery {
         private let resolver = HostAddressResolver()
         /// IPv6 adresy služeb z `ipv6ResolvedTypes` podle jména instance.
         private var ipv6ByName: [String: Set<String>] = [:]
+        /// TXT commissionable záznamů (`_matterc._udp`) podle jména instance.
+        private var commissionableTXT: [String: [String: String]] = [:]
 
         func start(types: [String]) {
             queue.async { [self] in
@@ -139,13 +154,13 @@ public enum BonjourDiscovery {
         }
 
         func finish() async -> BonjourResult {
-            let (found, tasks, (hostTasks, ipv6ByName)) = await withCheckedContinuation { continuation in
+            let (found, tasks, (hostTasks, ipv6ByName, commissionableTXT)) = await withCheckedContinuation { continuation in
                 queue.async { [self] in
                     browsers.forEach { $0.cancel() }
                     connections.forEach { $0.cancel() }
                     browsers.removeAll()
                     connections.removeAll()
-                    continuation.resume(returning: (results, deviceInfoTasks, (self.hostTasks, ipv6ByName)))
+                    continuation.resume(returning: (results, deviceInfoTasks, (self.hostTasks, ipv6ByName, commissionableTXT)))
                 }
             }
             var resolutions: [String: [String: HostResolution]] = [:]
@@ -167,7 +182,11 @@ public enum BonjourDiscovery {
             }
             var result = BonjourResult()
             result.services = merged.mapValues { Array($0) }
-            result.matterNodes = BonjourDiscovery.matterNodes(from: resolutions["_matter._tcp"] ?? [:])
+            result.matterNodes = BonjourDiscovery.matterNodes(
+                from: resolutions["_matter._tcp"] ?? [:],
+                commissionable: resolutions["_matterc._udp"] ?? [:],
+                commissionableTXT: commissionableTXT
+            )
             for (ip, services) in found {
                 for service in services where BonjourDiscovery.ipv6ResolvedTypes.contains(service.type) {
                     result.ipv6ByIPv4[ip, default: []].append(contentsOf: ipv6ByName[service.name] ?? [])
@@ -187,6 +206,7 @@ public enum BonjourDiscovery {
                 txt = record.dictionary
             }
             let service = BonjourService(name: name, type: normalizedType, txt: txt)
+            if normalizedType == "_matterc._udp" { commissionableTXT[name] = txt }
             resolve(result.endpoint, service: service)
             if BonjourDiscovery.ipv6ResolvedTypes.contains(normalizedType) {
                 resolve(result.endpoint, service: service, version: .v6)

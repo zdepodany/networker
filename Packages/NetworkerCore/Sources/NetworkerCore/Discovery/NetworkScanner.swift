@@ -137,6 +137,7 @@ public actor NetworkScanner {
                 host.services.append(BonjourService(name: instance, type: "_matter._tcp", txt: [:]))
             }
             host.services.sort { $0.type < $1.type }
+            if let info = node.commissionable { host.matterInfo = info }
             hosts[owner] = host
         }
         return remaining

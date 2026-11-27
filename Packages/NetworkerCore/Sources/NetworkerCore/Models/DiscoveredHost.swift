@@ -15,6 +15,8 @@ public struct DiscoveredHost: Hashable, Sendable, Identifiable {
     public var isThisDevice = false
     /// Wi-Fi extender (repeater) – zařízení za ním sdílejí jeho MAC adresu.
     public var isExtender = false
+    /// Výrobce/produkt/typ z Matter commissionable záznamu (jen v režimu párování).
+    public var matterInfo: MatterCommissionable?
 
     public init(ip: IPv4) {
         self.ip = ip

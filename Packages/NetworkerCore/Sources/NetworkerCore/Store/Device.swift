@@ -44,6 +44,12 @@ public final class Device {
     public var isThread: Bool = false
     /// Thread síť: u border routeru síť, kterou obsluhuje, u Thread zařízení síť, ve které je (když je jen jedna).
     public var threadNetworkName: String? = nil
+    /// Výrobce, produkt a typ z Matter commissionable záznamu – zařízení ho vysílá jen v režimu párování,
+    /// proto se hodnoty drží i po jeho skončení.
+    public var matterVendorID: Int? = nil
+    public var matterProductID: Int? = nil
+    public var matterDeviceType: Int? = nil
+    public var matterDeviceName: String? = nil
     public var isOnline: Bool
     public var missedScans: Int
     public var lastLatencyMs: Double?
@@ -87,6 +93,18 @@ public final class Device {
     /// Počet Matter fabriců (ekosystémů – Apple Home, Google Home…), ve kterých je zařízení spárované.
     public var matterFabricCount: Int { Set(matterInstances.compactMap { $0.split(separator: "-").first }).count }
 
+    public var matterVendorName: String? { matterVendorID.flatMap { MatterRegistry.shared.vendor($0) } }
+
+    public var matterProduct: MatterRegistry.Product? {
+        guard let matterVendorID, let matterProductID else { return nil }
+        return MatterRegistry.shared.product(vendorID: matterVendorID, productID: matterProductID)
+    }
+
+    /// Typ z commissionable záznamu, jinak z registru produktů.
+    public var effectiveMatterDeviceType: Int? { matterDeviceType ?? matterProduct?.deviceType }
+
+    public var matterDeviceTypeName: String? { effectiveMatterDeviceType.flatMap(MatterRegistry.deviceTypeName) }
+
     /// Ruční pozice na mapě (posun od středu v násobcích poloměru), pokud ji uživatel nastavil.
     public var mapOffset: CGPoint? {
         get {
@@ -119,8 +137,10 @@ public final class Device {
     /// Podtitulek do seznamu – výrobce / model.
     public var subtitle: String {
         var parts: [String] = []
-        if isMatterNode { parts.append(isThread ? "Matter přes Thread" : "Matter") }
-        else if isBehindExtender { parts.append("Přes extender") }
+        if isMatterNode {
+            parts.append(isThread ? "Matter přes Thread" : "Matter")
+            if let vendor { parts.append(vendor) }
+        } else if isBehindExtender { parts.append("Přes extender") }
         else if let vendor { parts.append(vendor) } else if hasPrivateMAC { parts.append("Soukromá MAC adresa") }
         if let modelDescription { parts.append(modelDescription) }
         return parts.joined(separator: " · ")
@@ -129,7 +149,7 @@ public final class Device {
     /// Čitelný název modelu – Apple identifier přeložený na marketingový název.
     public var modelDescription: String? {
         if let upnpModel, !upnpModel.isEmpty { return upnpModel }
-        guard let modelIdentifier else { return nil }
+        guard let modelIdentifier else { return matterProduct?.name }
         return AppleModels.shared.name(for: modelIdentifier) ?? modelIdentifier
     }
 

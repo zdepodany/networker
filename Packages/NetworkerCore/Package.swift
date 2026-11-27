@@ -17,6 +17,8 @@ let package = Package(
             resources: [
                 .copy("Resources/oui.tsv"),
                 .copy("Resources/apple-models.tsv"),
+                .copy("Resources/matter-vendors.tsv"),
+                .copy("Resources/matter-products.tsv"),
             ]
         ),
         .testTarget(

@@ -14,12 +14,15 @@ public struct MatterNode: Hashable, Sendable {
     public let ipv4: [IPv4]
     /// IPv6 adresy malými písmeny, bez `%rozhraní`.
     public let ipv6: [String]
+    /// Výrobce, produkt a typ – jen když je zařízení zrovna v režimu párování.
+    public let commissionable: MatterCommissionable?
 
-    public init(hostname: String, instances: [String], ipv4: [IPv4] = [], ipv6: [String] = []) {
+    public init(hostname: String, instances: [String], ipv4: [IPv4] = [], ipv6: [String] = [], commissionable: MatterCommissionable? = nil) {
         self.hostname = hostname
         self.instances = instances.sorted()
         self.ipv4 = ipv4
         self.ipv6 = ipv6
+        self.commissionable = commissionable
     }
 
     private var isHex: Bool { !hostname.isEmpty && hostname.allSatisfy(\.isHexDigit) }

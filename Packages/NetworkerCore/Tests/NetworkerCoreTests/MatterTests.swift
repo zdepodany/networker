@@ -59,6 +59,45 @@ struct MatterTests {
         #expect(nodes[1].primaryAddress == "fdeb:4242:50f2:0:4196:4612:d564:e897")
     }
 
+    // MARK: Režim párování (`_matterc._udp`)
+
+    @Test func commissionableTXT() throws {
+        let info = try #require(MatterCommissionable(txt: ["VP": "4447+8194", "DT": "21", "DN": " Okno ", "D": "3840", "CM": "2"]))
+        #expect(info.vendorID == 4447)
+        #expect(info.productID == 8194)
+        #expect(info.deviceType == 21)
+        #expect(info.deviceName == "Okno")
+        #expect(MatterCommissionable(txt: ["VP": "4937"])?.productID == nil)
+        #expect(MatterCommissionable(txt: ["D": "3840", "CM": "1"]) == nil)
+    }
+
+    @Test func registry() {
+        let registry = MatterRegistry.shared
+        #expect(registry.vendor(4447) == "Aqara")
+        #expect(registry.product(vendorID: 1, productID: 257)?.deviceType == 114)
+        #expect(MatterRegistry.deviceTypeName(0x0015) == "Kontaktní senzor")
+        #expect(MatterRegistry.kind(forDeviceType: 0x0072) == .airConditioner)
+        #expect(MatterRegistry.kind(forDeviceType: 0x0015) == nil)
+    }
+
+    @Test func commissionableJoinsOperationalByHostname() {
+        let nodes = BonjourDiscovery.matterNodes(
+            from: ["AAAA-01": HostResolution(hostname: "FE2747E1AD8D4D73", ipv6: ["fd00::1"])],
+            commissionable: [
+                "8F3A1C2B4D5E6F70": HostResolution(hostname: "fe2747e1ad8d4d73", ipv6: ["fd00::1"]),
+                "0011223344556677": HostResolution(hostname: "1111222233334444"),
+            ],
+            commissionableTXT: [
+                "8F3A1C2B4D5E6F70": ["VP": "4447+8194", "DT": "21"],
+                "0011223344556677": ["CM": "1"],
+            ]
+        )
+        // Záznam bez užitečných TXT se ignoruje, druhý se připojí k operačnímu podle hostname.
+        #expect(nodes.count == 1)
+        #expect(nodes[0].instances == ["AAAA-01"])
+        #expect(nodes[0].commissionable?.vendorID == 4447)
+    }
+
     // MARK: Přiřazení k IPv4 zařízením
 
     @Test func assignsNodesToIPv4Hosts() {
@@ -162,6 +201,38 @@ struct MatterTests {
             MatterNode(hostname: "1111222233334444", instances: ["AAAA-01"], ipv6: [address]),
         ], at: t0.addingTimeInterval(480)), to: context)
         #expect(back.cameOnline == [device.id])
+    }
+
+    @Test func keepsPairingInfoAfterPairingEnds() throws {
+        let context = try makeContext()
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let info = MatterCommissionable(vendorID: 4447, productID: nil, deviceType: 0x0015)
+        DeviceStore.apply(scan([
+            MatterNode(hostname: "FE2747E1AD8D4D73", instances: ["AAAA-01"], ipv6: ["fd00::1"], commissionable: info),
+        ], at: t0), to: context)
+        DeviceStore.apply(scan([
+            MatterNode(hostname: "FE2747E1AD8D4D73", instances: ["AAAA-01"], ipv6: ["fd00::1"]),
+        ], at: t0.addingTimeInterval(120)), to: context)
+        let device = try #require(try matterDevices(context).first)
+        #expect(device.vendor == "Aqara")
+        #expect(device.displayName == "Kontaktní senzor 4D73")
+        #expect(device.subtitle == "Matter přes Thread · Aqara")
+    }
+
+    @Test func pairingInfoRefinesIPv4Device() throws {
+        let context = try makeContext()
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var result = scan([], at: t0)
+        var ac = DiscoveredHost(ip: IPv4("192.168.1.60")!)
+        ac.mac = MACAddress("10:20:30:40:50:60")!
+        ac.services = [BonjourService(name: "AAAA-05", type: "_matter._tcp", txt: [:])]
+        ac.matterInfo = MatterCommissionable(vendorID: 1, productID: 257)
+        result = ScanResult(network: result.network, hosts: result.hosts + [ac], startedAt: t0, finishedAt: t0)
+        DeviceStore.apply(result, to: context)
+        let device = try #require(try context.fetch(FetchDescriptor<Device>()).first { $0.ipAddress == "192.168.1.60" })
+        #expect(device.kind == .airConditioner)
+        #expect(device.modelDescription == "CS/CU-HU18ZKY")
+        #expect(device.matterVendorName == "Panasonic")
     }
 
     @Test func doesNotMergeWithIPv4Devices() throws {

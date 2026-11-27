@@ -213,14 +213,21 @@ public enum DeviceStore {
             device.ipAddress = address
             device.otherIPAddresses = node.ipv6.filter { $0 != address }
             device.hostname = "\(node.hostname).local"
-            device.discoveredName = (node.isThread ? "Thread zařízení " : "Matter zařízení ") + node.shortID
+            applyMatterInfo(node.commissionable, to: device)
+            device.vendor = device.matterVendorName
+            device.discoveredName = device.matterDeviceName
+                ?? device.matterProduct?.name
+                ?? device.matterDeviceTypeName.map { "\($0) \(node.shortID)" }
+                ?? (node.isThread ? "Thread zařízení " : "Matter zařízení ") + node.shortID
             if threadNetworkNames.count == 1, node.isThread { device.threadNetworkName = threadNetworkNames.first }
             device.serviceTypes = ["_matter._tcp"]
             device.serviceNames = node.instances
             device.lastSeen = now
             device.missedScans = 0
             device.lastLatencyMs = nil
-            if !device.kindIsManual { device.kind = .smartHome }
+            if !device.kindIsManual {
+                device.kind = device.effectiveMatterDeviceType.flatMap(MatterRegistry.kind(forDeviceType:)) ?? .smartHome
+            }
             markSeen(device, address: address)
         }
 
@@ -285,6 +292,18 @@ public enum DeviceStore {
 
     static func clientKey(mac: String, ip: IPv4) -> String { "\(mac)|\(ip)" }
 
+    /// Uloží údaje z režimu párování – přepisuje jen to, co záznam obsahuje.
+    static func applyMatterInfo(_ info: MatterCommissionable?, to device: Device) {
+        guard let info else { return }
+        if let vendorID = info.vendorID {
+            if vendorID != device.matterVendorID { device.matterProductID = nil }
+            device.matterVendorID = vendorID
+        }
+        if let productID = info.productID { device.matterProductID = productID }
+        if let deviceType = info.deviceType { device.matterDeviceType = deviceType }
+        if let name = info.deviceName { device.matterDeviceName = name }
+    }
+
     private static func score(_ host: DiscoveredHost) -> Int {
         host.services.count * 3 + (host.upnp != nil ? 2 : 0) + (host.latency != nil ? 1 : 0) + (host.hostname != nil ? 1 : 0)
     }
@@ -323,8 +342,14 @@ public enum DeviceStore {
             device.upnpServer = upnp.server ?? device.upnpServer
         }
 
+        applyMatterInfo(host.matterInfo, to: device)
         if !device.kindIsManual {
-            let kind = DeviceClassifier.classify(host)
+            var kind = DeviceClassifier.classify(host)
+            // Matter typ zpřesní obecnou „chytrou domácnost“ (klimatizace, reproduktor…).
+            if kind == .smartHome || kind == .unknown,
+               let matterKind = device.effectiveMatterDeviceType.flatMap(MatterRegistry.kind(forDeviceType:)) {
+                kind = matterKind
+            }
             // Neznámý výsledek nepřepíše dřívější úspěšnou klasifikaci.
             if kind != .unknown || device.kind == .unknown { device.kind = kind }
         }

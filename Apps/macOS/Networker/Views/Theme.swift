@@ -63,7 +63,7 @@ enum ServiceNames {
         let map: [String: String] = [
             "_airplay._tcp": "AirPlay", "_raop._tcp": "AirPlay audio", "_companion-link._tcp": "Apple Companion",
             "_apple-mobdev2._tcp": "Apple zařízení (sync)", "_hap._tcp": "HomeKit", "_hap._udp": "HomeKit (Thread)",
-            "_matter._tcp": "Matter", "_meshcop._udp": "Thread border router", "_sleep-proxy._udp": "Bonjour Sleep Proxy",
+            "_matter._tcp": "Matter", "_matterc._udp": "Matter (párování)", "_meshcop._udp": "Thread border router", "_sleep-proxy._udp": "Bonjour Sleep Proxy",
             "_googlecast._tcp": "Chromecast", "_spotify-connect._tcp": "Spotify Connect", "_sonos._tcp": "Sonos",
             "_amzn-wplay._tcp": "Amazon Fire TV", "_androidtvremote2._tcp": "Android TV",
             "_ipp._tcp": "Tisk (IPP)", "_ipps._tcp": "Tisk (IPPS)", "_printer._tcp": "Tisk (LPD)", "_pdl-datastream._tcp": "Tisk (RAW)",

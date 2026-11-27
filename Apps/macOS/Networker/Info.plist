@@ -31,6 +31,7 @@
 		<string>_hap._tcp</string>
 		<string>_hap._udp</string>
 		<string>_matter._tcp</string>
+		<string>_matterc._udp</string>
 		<string>_meshcop._udp</string>
 		<string>_sleep-proxy._udp</string>
 		<string>_googlecast._tcp</string>

@@ -16,7 +16,7 @@ struct DeviceDetailView: View {
                 networkSection
                 if device.isThisDevice { thisMacWiFiSection }
                 if let networks = model.wifiByDevice[device.id], !networks.isEmpty { broadcastSection(networks) }
-                if device.isMatterNode || device.threadNetworkName != nil { matterSection }
+                if device.isMatterNode || device.threadNetworkName != nil || device.matterVendorID != nil { matterSection }
                 identificationSection
                 if !device.serviceTypes.isEmpty && !device.isMatterNode { servicesSection }
                 historySection
@@ -108,11 +108,26 @@ struct DeviceDetailView: View {
     }
 
     private var matterSection: some View {
-        DetailSection(device.isMatterNode ? "Matter" : "Thread") {
+        DetailSection(device.isMatterNode || device.matterVendorID != nil ? "Matter" : "Thread") {
+            if let vendor = device.matterVendorName ?? device.matterVendorID.map({ "ID \($0)" }) {
+                DetailRow("Výrobce", vendor)
+            }
+            if let product = device.matterProduct?.name {
+                DetailRow("Produkt", product)
+            } else if let productID = device.matterProductID {
+                DetailRow("Produkt", "ID \(productID)")
+            }
+            if let type = device.matterDeviceTypeName { DetailRow("Typ", type) }
+            if let name = device.matterDeviceName { DetailRow("Hlášené jméno", name) }
             if device.isMatterNode {
                 DetailRow("Ekosystémy", "\(device.matterFabricCount) \(fabricWord(device.matterFabricCount))")
                 if device.isThread { DetailRow("Thread síť", device.threadNetworkName ?? "Neurčená") }
-            } else if let network = device.threadNetworkName {
+                if device.matterVendorID == nil {
+                    Text("Výrobce a typ zařízení se zjistí, když ho v aplikaci Domácnost přepneš do režimu párování (Nastavení příslušenství → Zapnout režim párování). Stačí jednou, údaje se uloží.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !device.isMatterNode, let network = device.threadNetworkName {
                 DetailRow("Thread síť", network)
                 Text("Thread border router – propojuje Thread zařízení (senzory, tlačítka…) s Wi-Fi sítí.")
                     .font(.caption).foregroundStyle(.secondary)
