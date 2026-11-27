@@ -36,6 +36,7 @@ public enum DeviceClassifier {
             ("printer", .printer), ("tiskarna", .printer),
             ("nas", .storage), ("synology", .storage), ("diskstation", .storage),
             ("camera", .camera), ("cam-", .camera),
+            ("klima", .airConditioner), ("aircon", .airConditioner), ("gree", .airConditioner), ("daikin", .airConditioner),
         ]
         for (needle, kind) in nameRules where name.contains(needle) { return kind }
 
@@ -58,11 +59,12 @@ public enum DeviceClassifier {
         // 5) Výrobce.
         let vendorRules: [(String, DeviceKind)] = [
             ("microsoft", .computer),
+            ("gree electric", .airConditioner), ("midea air-conditioning", .airConditioner), ("daikin", .airConditioner), ("mitsubishi electric", .airConditioner), ("carrier corporation", .airConditioner),
             ("sonos", .speaker), ("bose", .speaker),
             ("synology", .storage), ("qnap", .storage), ("western digital", .storage),
             ("hewlett", .printer), ("brother", .printer), ("canon", .printer), ("epson", .printer),
             ("espressif", .smartHome), ("tuya", .smartHome), ("shelly", .smartHome), ("philips lighting", .smartHome), ("signify", .smartHome), ("xiaomi", .smartHome),
-            ("hikvision", .camera), ("dahua", .camera), ("ubiquiti", .accessPoint),
+            ("hikvision", .camera), ("ezviz", .camera), ("dahua", .camera), ("ubiquiti", .accessPoint),
             ("lg electronics", .tv), ("tcl", .tv), ("hisense", .tv), ("roku", .tv),
             ("intel", .computer), ("dell", .computer), ("lenovo", .computer), ("asustek", .computer), ("micro-star", .computer),
             ("tp-link", .accessPoint), ("netgear", .accessPoint), ("mikrotik", .accessPoint), ("routerboard", .accessPoint), ("zyxel", .accessPoint),

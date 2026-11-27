@@ -11,6 +11,7 @@ public enum DeviceKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case printer
     case storage
     case smartHome
+    case airConditioner
     case accessPoint
     case extender
     case camera
@@ -30,6 +31,7 @@ public enum DeviceKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .printer: "Tiskárna"
         case .storage: "Úložiště"
         case .smartHome: "Chytrá domácnost"
+        case .airConditioner: "Klimatizace"
         case .accessPoint: "AP / switch"
         case .extender: "Extender Wi-Fi"
         case .camera: "Kamera"
@@ -50,6 +52,7 @@ public enum DeviceKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .printer: "printer"
         case .storage: "externaldrive.connected.to.line.below"
         case .smartHome: "house"
+        case .airConditioner: "air.conditioner.horizontal"
         case .accessPoint: "antenna.radiowaves.left.and.right"
         case .extender: "wifi"
         case .camera: "web.camera"

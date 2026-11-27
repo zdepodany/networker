@@ -114,6 +114,14 @@ struct ParsingTests {
         var console = DiscoveredHost(ip: try #require(IPv4("192.168.1.114")))
         console.vendor = "Sony Interactive Entertainment"
         #expect(DeviceClassifier.classify(console) == .gameConsole)
+
+        var aircon = DiscoveredHost(ip: try #require(IPv4("192.168.1.195")))
+        aircon.vendor = "GREE ELECTRIC APPLIANCES, INC. OF ZHUHAI"
+        #expect(DeviceClassifier.classify(aircon) == .airConditioner)
+
+        var doorbell = DiscoveredHost(ip: try #require(IPv4("192.168.1.171")))
+        doorbell.vendor = "Hangzhou Ezviz Software"
+        #expect(DeviceClassifier.classify(doorbell) == .camera)
     }
 }
 

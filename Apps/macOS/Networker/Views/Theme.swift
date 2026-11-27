@@ -14,6 +14,7 @@ extension DeviceKind {
         case .printer: .brown
         case .storage: Color(red: 0.45, green: 0.5, blue: 0.58)
         case .smartHome: .green
+        case .airConditioner: Color(red: 0.3, green: 0.6, blue: 0.95)
         case .accessPoint: .mint
         case .extender: Color(red: 0.2, green: 0.62, blue: 0.7)
         case .camera: .red
