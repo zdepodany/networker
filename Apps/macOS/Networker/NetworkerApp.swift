@@ -4,6 +4,7 @@ import SwiftUI
 
 @main
 struct NetworkerApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
 
     var body: some Scene {
@@ -25,6 +26,10 @@ struct NetworkerApp: App {
             }
         }
 
+        Settings {
+            SettingsView()
+        }
+
         MenuBarExtra {
             MenuBarView()
                 .environment(model)
@@ -32,6 +37,8 @@ struct NetworkerApp: App {
                 .task { model.start() }
         } label: {
             Image(systemName: model.monitor.status.menuBarSymbol)
+                // Ikona v menu baru existuje vždy – i když se po přihlášení neotevře hlavní okno.
+                .task { model.start() }
         }
         .menuBarExtraStyle(.window)
     }

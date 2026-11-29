@@ -54,6 +54,7 @@ struct MenuBarView: View {
 
             HStack {
                 Button {
+                    AppDelegate.showInDock()
                     openWindow(id: "main")
                     NSApp.activate()
                 } label: {
@@ -71,6 +72,14 @@ struct MenuBarView: View {
                 }
                 .disabled(model.isScanning)
                 .help("Skenovat síť")
+                SettingsLink {
+                    Image(systemName: "gearshape")
+                }
+                .simultaneousGesture(TapGesture().onEnded {
+                    AppDelegate.showInDock()
+                    NSApp.activate()
+                })
+                .help("Nastavení")
                 Button {
                     NSApp.terminate(nil)
                 } label: {
