@@ -19,6 +19,7 @@ public enum DeviceClassifier {
             if model.hasPrefix("audioaccessory") || model.hasPrefix("homepod") { return .speaker }
             if model.hasPrefix("iphone") { return .phone }
             if model.hasPrefix("ipad") { return .tablet }
+            if model.hasPrefix("watch") { return .watch }
             if model.hasPrefix("mac") || model.hasPrefix("imac") { return .computer }
         }
 
@@ -45,7 +46,7 @@ public enum DeviceClassifier {
 
         // 2) Jména zařízení.
         let nameRules: [(String, DeviceKind)] = [
-            ("iphone", .phone), ("android", .phone), ("galaxy-s", .phone), ("pixel", .phone),
+            ("watch", .watch), ("iphone", .phone), ("android", .phone), ("galaxy-s", .phone), ("pixel", .phone),
             ("ipad", .tablet), ("tab-", .tablet),
             ("macbook", .computer), ("imac", .computer), ("mac-mini", .computer), ("macmini", .computer), ("desktop", .computer), ("laptop", .computer),
             ("playstation", .gameConsole), ("ps5", .gameConsole), ("ps4", .gameConsole), ("xbox", .gameConsole), ("nintendo", .gameConsole),

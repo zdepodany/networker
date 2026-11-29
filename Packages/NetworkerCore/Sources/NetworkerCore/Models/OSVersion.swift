@@ -89,6 +89,7 @@ public enum AppleOSPlatform {
         switch kind {
         case .phone: return "iOS"
         case .tablet: return "iPadOS"
+        case .watch: return "watchOS"
         case .computer: return "macOS"
         case .tv: return "tvOS"
         default: return "Apple OS"

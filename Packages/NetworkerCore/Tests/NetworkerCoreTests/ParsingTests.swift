@@ -216,6 +216,14 @@ struct ParsingTests {
         var doorbell = DiscoveredHost(ip: try #require(IPv4("192.168.1.171")))
         doorbell.vendor = "Hangzhou Ezviz Software"
         #expect(DeviceClassifier.classify(doorbell) == .camera)
+
+        var watch = DiscoveredHost(ip: try #require(IPv4("192.168.1.60")))
+        watch.services = [BonjourService(name: "Hodinky", type: "_companion-link._tcp", txt: ["model": "Watch7,1"])]
+        #expect(DeviceClassifier.classify(watch) == .watch)
+
+        var galaxyWatch = DiscoveredHost(ip: try #require(IPv4("192.168.1.61")))
+        galaxyWatch.hostname = "Galaxy-Watch6"
+        #expect(DeviceClassifier.classify(galaxyWatch) == .watch)
     }
 }
 

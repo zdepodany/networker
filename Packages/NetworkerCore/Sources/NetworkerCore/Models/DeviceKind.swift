@@ -5,6 +5,7 @@ public enum DeviceKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case computer
     case phone
     case tablet
+    case watch
     case tv
     case speaker
     case gameConsole
@@ -25,6 +26,7 @@ public enum DeviceKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .computer: "Počítač"
         case .phone: "Telefon"
         case .tablet: "Tablet"
+        case .watch: "Chytré hodinky"
         case .tv: "Televize"
         case .speaker: "Reproduktor"
         case .gameConsole: "Herní konzole"
@@ -46,6 +48,7 @@ public enum DeviceKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .computer: "laptopcomputer"
         case .phone: "iphone"
         case .tablet: "ipad"
+        case .watch: "applewatch"
         case .tv: "tv"
         case .speaker: "hifispeaker"
         case .gameConsole: "gamecontroller"

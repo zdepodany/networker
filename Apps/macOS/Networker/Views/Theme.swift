@@ -8,6 +8,7 @@ extension DeviceKind {
         case .computer: .indigo
         case .phone: .teal
         case .tablet: .cyan
+        case .watch: .yellow
         case .tv: .purple
         case .speaker: .pink
         case .gameConsole: .orange
