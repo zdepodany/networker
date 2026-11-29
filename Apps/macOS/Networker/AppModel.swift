@@ -37,7 +37,16 @@ final class AppModel {
     private(set) var connectedAPDeviceID: Device.ID?
     /// Wi-Fi sítě, které vysílá dané zařízení (spárováno podle MAC).
     private(set) var wifiByDevice: [Device.ID: [WiFiNetwork]] = [:]
-    @ObservationIgnored private var lastWiFiScan: Date?
+    /// Zařízení z aktuální sítě, které vysílá daný BSSID.
+    private(set) var deviceByBSSID: [MACAddress: Device.ID] = [:]
+    /// Průběh signálu okolních AP za posledních 10 minut.
+    private(set) var wifiHistory = WiFiSignalHistory(window: 600)
+    private(set) var lastWiFiScan: Date?
+    private(set) var isWiFiScanning = false
+    /// Interval Wi-Fi skenu, když je otevřený přehled sítí v dosahu.
+    var liveWiFiInterval: WiFiScanInterval {
+        didSet { UserDefaults.standard.set(liveWiFiInterval.rawValue, forKey: "nearby.scanInterval") }
+    }
 
     /// Sítě, ve kterých chceme upozornění na nová zařízení (klíč = MAC brány).
     private(set) var trustedNetworks: Set<String>
@@ -65,6 +74,8 @@ final class AppModel {
         }
         networkKey = UserDefaults.standard.string(forKey: "lastNetworkKey")
         trustedNetworks = Set(UserDefaults.standard.stringArray(forKey: "trustedNetworks") ?? [])
+        liveWiFiInterval = (UserDefaults.standard.object(forKey: "nearby.scanInterval") as? Int)
+            .flatMap(WiFiScanInterval.init(rawValue:)) ?? .seconds10
     }
 
     // MARK: Test rychlosti
@@ -200,14 +211,48 @@ final class AppModel {
             nearbyWiFi = []
             connectedAPDeviceID = nil
             wifiByDevice = [:]
+            deviceByBSSID = [:]
             return
         }
         wifiConnection = WiFiScanner.currentConnection()
-        if forceScan || lastWiFiScan.map({ Date().timeIntervalSince($0) > 300 }) ?? true {
-            lastWiFiScan = Date()
-            nearbyWiFi = await WiFiScanner.scanNearby()
+        let due = forceScan || lastWiFiScan.map { Date().timeIntervalSince($0) > 300 } ?? true
+        if due, !isWiFiScanning {
+            isWiFiScanning = true
+            let networks = await WiFiScanner.scanNearby()
+            isWiFiScanning = false
+            // Připojení čteme znovu – během skenu se mohl změnit signál i AP.
+            wifiConnection = WiFiScanner.currentConnection()
+            let now = Date()
+            lastWiFiScan = now
+            nearbyWiFi = networks
+            var recorded = networks
+            if let wifiConnection, !networks.contains(where: { $0.bssid == wifiConnection.bssid }) {
+                recorded.append(wifiConnection)
+            }
+            wifiHistory.record(recorded, at: now)
         }
         matchWiFiToDevices()
+    }
+
+    /// Živý Wi-Fi sken, dokud běží volající task (přehled sítí v dosahu je otevřený).
+    /// Interval se počítá od začátku skenu – samotný sken trvá pár sekund.
+    /// V ručním režimu se jen jednou proskenuje, pokud ještě nejsou žádná data.
+    func runLiveWiFiScan() async {
+        guard let interval = liveWiFiInterval.duration else {
+            if lastWiFiScan == nil { await refreshWiFi(forceScan: true) }
+            return
+        }
+        // Po změně intervalu nebo návratu do přehledu neskenujeme znovu, pokud jsou data čerstvá.
+        if let lastWiFiScan {
+            let remaining = interval - .seconds(Date().timeIntervalSince(lastWiFiScan))
+            if remaining > .zero { try? await Task.sleep(for: remaining) }
+        }
+        while !Task.isCancelled {
+            let started = ContinuousClock.now
+            await refreshWiFi(forceScan: true)
+            let remaining = interval - (ContinuousClock.now - started)
+            try? await Task.sleep(for: max(remaining, .seconds(1)))
+        }
     }
 
     private func matchWiFiToDevices() {
@@ -225,12 +270,15 @@ final class AppModel {
             networks.append(wifiConnection)
         }
         var byDevice: [Device.ID: [WiFiNetwork]] = [:]
+        var byBSSID: [MACAddress: Device.ID] = [:]
         for network in networks {
             if let id = APMatcher.match(network.bssid, candidates: candidates) {
                 byDevice[id, default: []].append(network)
+                byBSSID[network.bssid] = id
             }
         }
         wifiByDevice = byDevice.mapValues { $0.sorted { $0.rssi > $1.rssi } }
+        deviceByBSSID = byBSSID
         connectedAPDeviceID = wifiConnection.flatMap { APMatcher.match($0.bssid, candidates: candidates) }
     }
 
@@ -289,6 +337,37 @@ final class AppModel {
             content.sound = .default
             let request = UNNotificationRequest(identifier: device.id.uuidString, content: content, trigger: nil)
             UNUserNotificationCenter.current().add(request)
+        }
+    }
+}
+
+/// Jak často skenovat okolní Wi-Fi v přehledu sítí v dosahu.
+enum WiFiScanInterval: Int, CaseIterable, Identifiable {
+    case seconds5 = 5
+    case seconds10 = 10
+    case seconds20 = 20
+    case seconds30 = 30
+    case minute1 = 60
+    case manual = 0
+
+    var id: Int { rawValue }
+
+    /// `nil` = jen ručně.
+    var duration: Duration? { self == .manual ? nil : .seconds(rawValue) }
+
+    var title: String {
+        switch self {
+        case .manual: "Ručně"
+        case .minute1: "1 min"
+        default: "\(rawValue) s"
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .manual: "Jen ručně"
+        case .minute1: "Každou minutu"
+        default: "Každých \(rawValue) s"
         }
     }
 }

@@ -82,3 +82,14 @@ extension Double {
         self < 1 ? "<1 ms" : String(format: self < 10 ? "%.1f ms" : "%.0f ms", self)
     }
 }
+
+extension SignalQuality {
+    var color: Color {
+        switch self {
+        case .excellent: .green
+        case .good: Color(red: 0.86, green: 0.7, blue: 0.0)
+        case .weak: .orange
+        case .veryWeak: .red
+        }
+    }
+}

@@ -5,6 +5,7 @@ import SwiftUI
 enum SidebarSection: String, Hashable, CaseIterable, Identifiable {
     case map
     case devices
+    case nearby
     case internet
     case speed
 
@@ -17,6 +18,7 @@ enum SidebarSection: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .map: "Mapa sítě"
         case .devices: "Zařízení"
+        case .nearby: "Sítě v dosahu"
         case .internet: "Internet"
         case .speed: "Rychlost"
         }
@@ -26,6 +28,7 @@ enum SidebarSection: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .map: "point.3.connected.trianglepath.dotted"
         case .devices: "list.bullet.rectangle"
+        case .nearby: "wifi"
         case .internet: "globe"
         case .speed: "speedometer"
         }
@@ -61,6 +64,12 @@ struct ContentView: View {
                     TopologyView(devices: devices, selection: $selectedDeviceID)
                 case .devices:
                     DeviceListView(devices: devices, selection: $selectedDeviceID)
+                case .nearby:
+                    NearbyNetworksView(devices: devices) { id in
+                        section = .devices
+                        selectedDeviceID = id
+                        showInspector = true
+                    }
                 case .internet:
                     InternetView()
                 case .speed:
@@ -94,13 +103,23 @@ struct ContentView: View {
                         Text(phase.rawValue).font(.callout).foregroundStyle(.secondary)
                     }
                 }
-                Button {
-                    Task { await model.scan() }
-                } label: {
-                    Label("Skenovat", systemImage: "arrow.clockwise")
+                if section == .nearby {
+                    Button {
+                        Task { await model.refreshWiFi(forceScan: true) }
+                    } label: {
+                        Label("Skenovat", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.isWiFiScanning)
+                    .help("Hned znovu prohledat okolní Wi-Fi sítě")
+                } else {
+                    Button {
+                        Task { await model.scan() }
+                    } label: {
+                        Label("Skenovat", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.isScanning)
+                    .help("Znovu prohledat síť (⌘R)")
                 }
-                .disabled(model.isScanning)
-                .help("Znovu prohledat síť (⌘R)")
 
                 if section.showsDevices {
                     Button {
@@ -121,6 +140,9 @@ struct ContentView: View {
     }
 
     private var subtitle: String {
+        if section == .nearby {
+            return model.wifiConnection?.ssid.map { "Připojeno k \($0)" } ?? "Wi-Fi sítě v okolí tohoto Macu"
+        }
         let online = devices.filter(\.isOnline).count
         guard let lastScan = model.lastScan else { return "\(online) online" }
         return "\(online) online · sken \(lastScan.formatted(.relative(presentation: .named)))"
@@ -151,7 +173,7 @@ private struct Sidebar: View {
     private func badge(for item: SidebarSection) -> Int {
         switch item {
         case .devices: devices.filter { $0.isOnline }.count
-        case .map, .internet, .speed: 0
+        case .map, .nearby, .internet, .speed: 0
         }
     }
 }

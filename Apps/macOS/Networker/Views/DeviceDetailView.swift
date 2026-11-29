@@ -293,7 +293,7 @@ struct DeviceDetailView: View {
     }
 
     private func bandText(_ network: WiFiNetwork) -> String {
-        [network.band, network.channel.map { "kanál \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        [network.band?.label, network.channel.map { "kanál \($0)" }, network.channelWidth.map { "\($0) MHz" }].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var identificationSection: some View {
