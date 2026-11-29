@@ -85,6 +85,13 @@ struct APMatcherTests {
         #expect(APMatcher.match(MACAddress("f6:1e:57:58:6c:1c")!, candidates: candidates) == "ap32")
     }
 
+    @Test func matchesExtenderProxyMAC() {
+        let extender: [(id: String, mac: MACAddress)] = [("extender", MACAddress("32:68:93:1c:47:52")!)]
+        #expect(APMatcher.match(MACAddress("30:68:93:9c:47:52")!, candidates: extender) == "extender")
+        // Bez rozdílu v bitu lokální administrace se jednobitový rozdíl nepočítá.
+        #expect(APMatcher.match(MACAddress("32:68:93:9c:47:52")!, candidates: extender) == nil)
+    }
+
     @Test func rejectsUnrelated() {
         #expect(APMatcher.match(MACAddress("f4:1e:57:59:00:00")!, candidates: candidates) == nil)
         #expect(APMatcher.match(MACAddress("a4:83:e7:58:62:e0")!, candidates: candidates) == nil)

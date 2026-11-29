@@ -99,7 +99,7 @@ public enum WiFiScanner {
 ///
 /// Access point vysílá pod MAC adresou svého Wi-Fi rozhraní, která se od MAC na kabelu (tu vidíme v ARP)
 /// obvykle liší jen v posledních bitech (MikroTik, TP-Link: +1…+8). Virtuální AP navíc často nastaví
-/// bit „lokálně administrovaná“ v prvním bajtu.
+/// bit „lokálně administrovaná“ v prvním bajtu a extender s překladem MAC navíc překlopí jeden bit.
 public enum APMatcher {
     /// Největší povolený rozdíl spodních 24 bitů.
     public static let maxDistance: UInt32 = 32
@@ -118,6 +118,9 @@ public enum APMatcher {
         guard a.bytes[0] & ~0x02 == b.bytes[0] & ~0x02, a.bytes[1] == b.bytes[1], a.bytes[2] == b.bytes[2] else { return nil }
         func low(_ mac: MACAddress) -> UInt32 { UInt32(mac.bytes[3]) << 16 | UInt32(mac.bytes[4]) << 8 | UInt32(mac.bytes[5]) }
         let (x, y) = (low(a), low(b))
-        return x > y ? x - y : y - x
+        // Extender s překladem MAC (TP-Link) si proxy MAC odvozuje z BSSID nastavením bitu lokální
+        // administrace a překlopením jednoho bitu: 30:68:93:9c:47:52 → 32:68:93:1c:47:52.
+        let derived = (a.bytes[0] ^ b.bytes[0]) & 0x02 != 0 && (x ^ y).nonzeroBitCount == 1
+        return derived ? 0 : (x > y ? x - y : y - x)
     }
 }
