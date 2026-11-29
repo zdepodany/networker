@@ -11,7 +11,7 @@ import UserNotifications
 @Observable
 final class AppModel {
     let container: ModelContainer
-    let monitor = InternetMonitor()
+    let monitor = InternetMonitor(historyStore: InternetHistoryStore(url: InternetHistoryStore.defaultURL))
     let speedTester = SpeedTester()
 
     private(set) var isScanning = false
@@ -153,6 +153,7 @@ final class AppModel {
             lastTrace = nil
             isDisconnected = true
             monitor.gateway = nil
+            monitor.networkKey = nil
             return
         }
 
@@ -177,6 +178,7 @@ final class AppModel {
         isDisconnected = false
         UserDefaults.standard.set(newKey, forKey: "lastNetworkKey")
         monitor.gateway = result.network.gateway
+        monitor.networkKey = newKey
         lastScan = result.finishedAt
         // Jen tento Mac + router = skoro jistě chybí oprávnění „Lokální síť“.
         lastScanFoundNothing = result.hosts.filter { !$0.isThisDevice && !$0.isGateway }.isEmpty
