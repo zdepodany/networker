@@ -27,12 +27,37 @@ public enum BonjourDiscovery {
     /// Typy, které hledáme. Musí odpovídat `NSBonjourServices` v Info.plist aplikace.
     public static let serviceTypes: [String] = [
         "_airplay._tcp", "_raop._tcp", "_companion-link._tcp", "_apple-mobdev2._tcp",
-        "_hap._tcp", "_hap._udp", "_matter._tcp", "_matterc._udp", "_meshcop._udp", "_sleep-proxy._udp",
+        "_hap._tcp", "_hap._udp", "_matter._tcp", "_meshcop._udp", "_sleep-proxy._udp",
         "_googlecast._tcp", "_spotify-connect._tcp", "_sonos._tcp", "_amzn-wplay._tcp", "_androidtvremote2._tcp",
         "_ipp._tcp", "_ipps._tcp", "_printer._tcp", "_pdl-datastream._tcp", "_scanner._tcp", "_uscan._tcp",
         "_smb._tcp", "_afpovertcp._tcp", "_nfs._tcp", "_ssh._tcp", "_sftp-ssh._tcp", "_rfb._tcp",
         "_http._tcp", "_https._tcp", "_workstation._tcp", "_adisk._tcp", "_airport._tcp",
     ]
+
+    /// Commissionable Matter záznamy (režim párování). `NWBrowser` je v appce nedostane –
+    /// `DNSServiceBrowse` skončí NoAuth (-65555) i s typem v `NSBonjourServices` – proto `dns-sd -B`.
+    static let commissionableType = "_matterc._udp"
+
+    /// Jména instancí z výstupu `dns-sd -B` (sloupce: čas, A/R, flags, IF, doména, typ, jméno).
+    static func parseBrowseOutput(_ output: String) -> [String] {
+        var names: [String] = []
+        for line in output.split(separator: "\n") {
+            let columns = line.split(separator: " ", maxSplits: 6, omittingEmptySubsequences: true)
+            guard columns.count == 7, columns[1] == "Add" else { continue }
+            let name = String(columns[6].drop { $0 == " " })
+            if !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+
+    static func browseWithDNSSD(type: String, timeout: TimeInterval) async -> [String] {
+        #if os(macOS)
+        let output = try? await Shell.run("/usr/bin/dns-sd", ["-B", type, "local."], timeout: timeout)
+        return output.map(parseBrowseOutput) ?? []
+        #else
+        return []
+        #endif
+    }
 
     /// Pseudo-služba s TXT záznamem `_device-info` (model, `osxvers`) – neprochází se, dotazuje se na jméno.
     public static let deviceInfoType = "_device-info._tcp"
@@ -85,25 +110,24 @@ public enum BonjourDiscovery {
 
     /// Typy, u kterých přes `dns-sd` dohledáváme hostname a adresy (Thread zařízení nemají IPv4).
     /// Jen ASCII jména instancí – `dns-sd -L` spuštěný z procesu jméno s diakritikou nenajde.
-    static let hostResolvedTypes: Set<String> = ["_matter._tcp", "_matterc._udp"]
+    static let hostResolvedTypes: Set<String> = ["_matter._tcp"]
     /// Typy, u kterých zjišťujeme i IPv6 adresu (border routery – Matter bridge v nich se ohlašuje jen přes IPv6).
     static let ipv6ResolvedTypes: Set<String> = ["_meshcop._udp"]
 
     /// Seskupí dohledané Matter instance podle hostname. Commissionable záznam (`_matterc._udp`,
-    /// jen v režimu párování) má stejný hostname jako operační – doplní výrobce, produkt a typ zařízení.
+    /// jen v režimu párování) má stejný hostname jako operační – jeho TXT doplní výrobce, produkt a typ zařízení.
     static func matterNodes(
         from resolutions: [String: HostResolution],
-        commissionable: [String: HostResolution] = [:],
-        commissionableTXT: [String: [String: String]] = [:]
+        commissionable: [String: HostResolution] = [:]
     ) -> [MatterNode] {
         var byHost: [String: (instances: [String], resolution: HostResolution, info: MatterCommissionable?)] = [:]
         for (instance, resolution) in resolutions {
             let key = resolution.hostname.uppercased()
             byHost[key, default: ([], resolution, nil)].instances.append(instance)
         }
-        for (instance, resolution) in commissionable {
+        for resolution in commissionable.values {
             let key = resolution.hostname.uppercased()
-            guard let info = commissionableTXT[instance].flatMap(MatterCommissionable.init(txt:)) else { continue }
+            guard let info = MatterCommissionable(txt: resolution.txt) else { continue }
             byHost[key, default: ([], resolution, nil)].info = info
         }
         return byHost.map { key, value in
@@ -136,10 +160,24 @@ public enum BonjourDiscovery {
         private let resolver = HostAddressResolver()
         /// IPv6 adresy služeb z `ipv6ResolvedTypes` podle jména instance.
         private var ipv6ByName: [String: Set<String>] = [:]
-        /// TXT commissionable záznamů (`_matterc._udp`) podle jména instance.
-        private var commissionableTXT: [String: [String: String]] = [:]
+        /// Commissionable záznamy přes `dns-sd` (viz `commissionableType`). Nastavuje `start`
+        /// a čte `finish` – volané po sobě z `discover`, mimo `queue`.
+        private var commissionableTask: Task<[String: HostResolution], Never>?
 
         func start(types: [String]) {
+            let resolver = self.resolver
+            let type = BonjourDiscovery.commissionableType
+            commissionableTask = Task {
+                let names = await BonjourDiscovery.browseWithDNSSD(type: type, timeout: 2.5)
+                return await withTaskGroup(of: (String, HostResolution?).self) { group in
+                    for name in names {
+                        group.addTask { (name, await resolver.resolve(instance: name, type: type)) }
+                    }
+                    var resolutions: [String: HostResolution] = [:]
+                    for await (name, resolution) in group { resolutions[name] = resolution }
+                    return resolutions
+                }
+            }
             queue.async { [self] in
                 for type in types {
                     let browser = NWBrowser(for: .bonjourWithTXTRecord(type: type, domain: "local."), using: NWParameters())
@@ -154,13 +192,13 @@ public enum BonjourDiscovery {
         }
 
         func finish() async -> BonjourResult {
-            let (found, tasks, (hostTasks, ipv6ByName, commissionableTXT)) = await withCheckedContinuation { continuation in
+            let (found, tasks, (hostTasks, ipv6ByName)) = await withCheckedContinuation { continuation in
                 queue.async { [self] in
                     browsers.forEach { $0.cancel() }
                     connections.forEach { $0.cancel() }
                     browsers.removeAll()
                     connections.removeAll()
-                    continuation.resume(returning: (results, deviceInfoTasks, (self.hostTasks, ipv6ByName, commissionableTXT)))
+                    continuation.resume(returning: (results, deviceInfoTasks, (self.hostTasks, ipv6ByName)))
                 }
             }
             var resolutions: [String: [String: HostResolution]] = [:]
@@ -168,6 +206,9 @@ public enum BonjourDiscovery {
                 for (name, task) in byName {
                     if let resolution = await task.value { resolutions[type, default: [:]][name] = resolution }
                 }
+            }
+            for (name, resolution) in await commissionableTask?.value ?? [:] {
+                resolutions[BonjourDiscovery.commissionableType, default: [:]][name] = resolution
             }
             var deviceInfo: [String: [String: String]] = [:]
             for (name, task) in tasks {
@@ -184,8 +225,7 @@ public enum BonjourDiscovery {
             result.services = merged.mapValues { Array($0) }
             result.matterNodes = BonjourDiscovery.matterNodes(
                 from: resolutions["_matter._tcp"] ?? [:],
-                commissionable: resolutions["_matterc._udp"] ?? [:],
-                commissionableTXT: commissionableTXT
+                commissionable: resolutions[BonjourDiscovery.commissionableType] ?? [:]
             )
             for (ip, services) in found {
                 for service in services where BonjourDiscovery.ipv6ResolvedTypes.contains(service.type) {
@@ -206,7 +246,6 @@ public enum BonjourDiscovery {
                 txt = record.dictionary
             }
             let service = BonjourService(name: name, type: normalizedType, txt: txt)
-            if normalizedType == "_matterc._udp" { commissionableTXT[name] = txt }
             resolve(result.endpoint, service: service)
             if BonjourDiscovery.ipv6ResolvedTypes.contains(normalizedType) {
                 resolve(result.endpoint, service: service, version: .v6)

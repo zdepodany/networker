@@ -23,6 +23,34 @@ struct MatterTests {
         #expect(MatterDiscovery.parseResolveOutput("Lookup X\n...STARTING...") == nil)
     }
 
+    @Test func browseOutput() {
+        let output = """
+        Browsing for _matterc._udp.local.
+        DATE: ---Sat 28 Nov 2026---
+        18:02:27.656  ...STARTING...
+        Timestamp     A/R    Flags  if Domain               Service Type         Instance Name
+        18:02:27.657  Add        2  11 local.               _matterc._udp.       349D9EBAF9FFC421
+        18:02:27.658  Add        2  11 local.               _matterc._udp.       Senzor obývák
+        18:02:29.100  Rmv        0  11 local.               _matterc._udp.       0011223344556677
+        """
+        #expect(BonjourDiscovery.parseBrowseOutput(output) == ["349D9EBAF9FFC421", "Senzor obývák"])
+    }
+
+    @Test func resolveTXT() {
+        let output = """
+        Lookup 349D9EBAF9FFC421._matterc._udp.local.
+        DATE: ---Sat 28 Nov 2026---
+        18:02:41.685  ...STARTING...
+        18:02:41.686  349D9EBAF9FFC421._matterc._udp.local. can be reached at 7606F92E828F366D.local.:5540 (interface 11)
+         VP=4476+32773 SII=17000 CM=2 DN=Ob\\ pokoj PH=36 X
+        """
+        let txt = MatterDiscovery.parseResolveTXT(output)
+        #expect(txt["VP"] == "4476+32773")
+        #expect(txt["DN"] == "Ob pokoj")
+        #expect(txt["X"] == "")
+        #expect(MatterDiscovery.parseResolveTXT("Lookup X\n...STARTING...").isEmpty)
+    }
+
     @Test func addressOutput() {
         let output = """
         Timestamp     A/R  Flags         IF  Hostname                               Address                                      TTL
@@ -84,12 +112,8 @@ struct MatterTests {
         let nodes = BonjourDiscovery.matterNodes(
             from: ["AAAA-01": HostResolution(hostname: "FE2747E1AD8D4D73", ipv6: ["fd00::1"])],
             commissionable: [
-                "8F3A1C2B4D5E6F70": HostResolution(hostname: "fe2747e1ad8d4d73", ipv6: ["fd00::1"]),
-                "0011223344556677": HostResolution(hostname: "1111222233334444"),
-            ],
-            commissionableTXT: [
-                "8F3A1C2B4D5E6F70": ["VP": "4447+8194", "DT": "21"],
-                "0011223344556677": ["CM": "1"],
+                "8F3A1C2B4D5E6F70": HostResolution(hostname: "fe2747e1ad8d4d73", ipv6: ["fd00::1"], txt: ["VP": "4447+8194", "DT": "21"]),
+                "0011223344556677": HostResolution(hostname: "1111222233334444", txt: ["CM": "1"]),
             ]
         )
         // Záznam bez užitečných TXT se ignoruje, druhý se připojí k operačnímu podle hostname.

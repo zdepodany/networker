@@ -25,6 +25,7 @@ Ruční build: `xcodegen generate && xcodebuild -project Networker.xcodeproj -sc
 - Oprávnění (lokální síť, topologie) se vážou k procesu podepsané appky; `swift test`, CLI binárky ani podprocesy je nemají. Chování skenování (MAC, výrobci, extendery) proto ověřovat jen ve spuštěné appce, ne v testech/CLI. Proto se ARP čte přímo přes `sysctl` (`ARPTable`), ne přes `/usr/sbin/arp`.
 - Povolení polohy je potřeba jen kvůli BSSID připojeného Wi-Fi AP (`LocationAuthorizer`, `WiFiScanner`).
 - `DNSServiceQueryRecord` v appce selže s -65555 (NoAuth) i s typem v `NSBonjourServices` – TXT záznamy `_device-info` se proto čtou přes `/usr/bin/dns-sd` subprocess (`Shell.run`).
+- Stejně tak `NWBrowser` pro `_matterc._udp` (Matter v režimu párování) v appce skončí NoAuth – prochází se přes `dns-sd -B`, hostname a TXT přes `dns-sd -L` (`BonjourDiscovery.commissionableType`). V terminálu/CLI `NWBrowser` funguje, takže to jde ověřit jen v appce (log: `DNSServiceBrowse failed: NoAuth`).
 - Aplikace je bez sandboxu a bez hardened runtime (jen osobní použití).
 
 ## Architektura

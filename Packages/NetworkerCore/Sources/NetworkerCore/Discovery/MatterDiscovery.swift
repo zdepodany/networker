@@ -65,6 +65,8 @@ struct HostResolution: Sendable {
     var hostname: String
     var ipv4: [IPv4] = []
     var ipv6: [String] = []
+    /// TXT záznam z výstupu `dns-sd -L` – v appce ho `NWBrowser` nedodá (Local Network Privacy).
+    var txt: [String: String] = [:]
 }
 
 enum MatterDiscovery {
@@ -79,6 +81,39 @@ enum MatterDiscovery {
             if !host.isEmpty { return host }
         }
         return nil
+    }
+
+    /// TXT z výstupu `dns-sd -L` – řádek za „can be reached at“, páry `klíč=hodnota` oddělené mezerou,
+    /// mezery a zpětná lomítka v hodnotách escapované zpětným lomítkem.
+    static func parseResolveTXT(_ output: String) -> [String: String] {
+        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let index = lines.firstIndex(where: { $0.contains("can be reached at ") }),
+              index + 1 < lines.count, lines[index + 1].hasPrefix(" ")
+        else { return [:] }
+        var tokens: [String] = []
+        var current = ""
+        var escaped = false
+        for character in lines[index + 1] {
+            if escaped {
+                current.append(character)
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if character == " " {
+                if !current.isEmpty { tokens.append(current) }
+                current = ""
+            } else {
+                current.append(character)
+            }
+        }
+        if !current.isEmpty { tokens.append(current) }
+        var txt: [String: String] = [:]
+        for token in tokens {
+            let parts = token.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let key = parts.first, !key.isEmpty else { continue }
+            txt[String(key)] = parts.count > 1 ? String(parts[1]) : ""
+        }
+        return txt
     }
 
     /// Adresy z výstupu `dns-sd -G v4v6 host.local` (sloupce: čas, A/R, flags, IF, hostname, adresa, TTL).
@@ -119,12 +154,14 @@ enum MatterDiscovery {
         return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
-    /// Hostname instance přes `dns-sd -L` – `NWBrowser` ho neprozradí a `DNSServiceResolve` aplikaci
-    /// Local Network Privacy odmítá stejně jako `DNSServiceQueryRecord`.
-    static func resolveHostname(instance: String, type: String) async -> String? {
+    /// Hostname a TXT instance přes `dns-sd -L` – `NWBrowser` hostname neprozradí (a v appce ani TXT)
+    /// a `DNSServiceResolve` aplikaci Local Network Privacy odmítá stejně jako `DNSServiceQueryRecord`.
+    static func resolveHostname(instance: String, type: String) async -> (hostname: String, txt: [String: String])? {
         #if os(macOS)
-        let output = try? await Shell.run("/usr/bin/dns-sd", ["-L", instance, type, "local."], timeout: 1.5)
-        return output.flatMap(parseResolveOutput)
+        guard let output = try? await Shell.run("/usr/bin/dns-sd", ["-L", instance, type, "local."], timeout: 1.5),
+              let hostname = parseResolveOutput(output)
+        else { return nil }
+        return (hostname, parseResolveTXT(output))
         #else
         return nil
         #endif
@@ -145,10 +182,11 @@ actor HostAddressResolver {
     private var tasks: [String: Task<(ipv4: [IPv4], ipv6: [String]), Never>] = [:]
 
     func resolve(instance: String, type: String) async -> HostResolution? {
-        guard let hostname = await MatterDiscovery.resolveHostname(instance: instance, type: type) else { return nil }
+        guard let resolved = await MatterDiscovery.resolveHostname(instance: instance, type: type) else { return nil }
+        let hostname = resolved.hostname
         let task = tasks[hostname] ?? Task { await MatterDiscovery.resolveAddresses(hostname: hostname) }
         tasks[hostname] = task
         let addresses = await task.value
-        return HostResolution(hostname: hostname, ipv4: addresses.ipv4, ipv6: addresses.ipv6)
+        return HostResolution(hostname: hostname, ipv4: addresses.ipv4, ipv6: addresses.ipv6, txt: resolved.txt)
     }
 }

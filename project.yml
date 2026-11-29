@@ -45,7 +45,6 @@ targets:
           - _hap._tcp
           - _hap._udp
           - _matter._tcp
-          - _matterc._udp
           - _meshcop._udp
           - _sleep-proxy._udp
           - _googlecast._tcp
