@@ -7,6 +7,8 @@ struct NearbyNetworksView: View {
     @Environment(AppModel.self) private var model
     /// Zařízení aktuální sítě – kvůli spárování AP se zařízením.
     let devices: [Device]
+    /// Hledaný text – pole je v toolbaru `ContentView` (viz `SidebarSection.searchPrompt`).
+    var search: String = ""
     var onSelectDevice: (Device.ID) -> Void
 
     enum BandFilter: Hashable, CaseIterable, Identifiable {
@@ -33,7 +35,6 @@ struct NearbyNetworksView: View {
     }
 
     @State private var bandFilter: BandFilter = .all
-    @State private var search = ""
     @State private var expanded: Set<String> = []
 
     private var allNetworks: [WiFiNetwork] {
@@ -134,7 +135,6 @@ struct NearbyNetworksView: View {
                 }
             }
         }
-        .searchable(text: $search, placement: .toolbar, prompt: "Hledat síť")
     }
 
     private func expansion(for group: WiFiNetworkGroup) -> Binding<Bool> {

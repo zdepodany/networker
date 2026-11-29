@@ -24,6 +24,15 @@ enum SidebarSection: String, Hashable, CaseIterable, Identifiable {
         }
     }
 
+    /// Výzva vyhledávacího pole v toolbaru; `nil` = sekce bez hledání.
+    var searchPrompt: String? {
+        switch self {
+        case .devices: "Hledat zařízení"
+        case .nearby: "Hledat síť"
+        default: nil
+        }
+    }
+
     var symbol: String {
         switch self {
         case .map: "point.3.connected.trianglepath.dotted"
@@ -42,6 +51,8 @@ struct ContentView: View {
     @State private var section: SidebarSection = .map
     @State private var selectedDeviceID: Device.ID?
     @State private var showInspector = false
+    @State private var deviceSearch = ""
+    @State private var networkSearch = ""
 
     /// Zařízení z aktuální sítě.
     private var devices: [Device] {
@@ -63,9 +74,9 @@ struct ContentView: View {
                 case .map:
                     TopologyView(devices: devices, selection: $selectedDeviceID)
                 case .devices:
-                    DeviceListView(devices: devices, selection: $selectedDeviceID)
+                    DeviceListView(devices: devices, selection: $selectedDeviceID, search: deviceSearch)
                 case .nearby:
-                    NearbyNetworksView(devices: devices) { id in
+                    NearbyNetworksView(devices: devices, search: networkSearch) { id in
                         section = .devices
                         selectedDeviceID = id
                         showInspector = true
@@ -93,6 +104,10 @@ struct ContentView: View {
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
             }
         }
+        // Jediné vyhledávací pole pro všechny sekce: dvě `.searchable` v různých
+        // podřízených view při přepnutí sekce krátce existují současně a NSToolbar
+        // spadne na duplicitní identifikátor položky.
+        .modifier(SectionSearch(section: section, deviceSearch: $deviceSearch, networkSearch: $networkSearch))
         .navigationTitle(section.title)
         .navigationSubtitle(subtitle)
         .toolbar {
@@ -146,6 +161,24 @@ struct ContentView: View {
         let online = devices.filter(\.isOnline).count
         guard let lastScan = model.lastScan else { return "\(online) online" }
         return "\(online) online · sken \(lastScan.formatted(.relative(presentation: .named)))"
+    }
+}
+
+private struct SectionSearch: ViewModifier {
+    let section: SidebarSection
+    @Binding var deviceSearch: String
+    @Binding var networkSearch: String
+
+    func body(content: Content) -> some View {
+        if let prompt = section.searchPrompt {
+            content.searchable(
+                text: section == .nearby ? $networkSearch : $deviceSearch,
+                placement: .toolbar,
+                prompt: prompt
+            )
+        } else {
+            content
+        }
     }
 }
 

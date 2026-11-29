@@ -4,6 +4,8 @@ import SwiftUI
 struct DeviceListView: View {
     let devices: [Device]
     @Binding var selection: Device.ID?
+    /// Hledaný text – pole je v toolbaru `ContentView` (viz `SidebarSection.searchPrompt`).
+    var search: String = ""
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "Vše"
@@ -13,7 +15,6 @@ struct DeviceListView: View {
         var id: String { rawValue }
     }
 
-    @State private var search = ""
     @State private var filter: Filter = .all
     @State private var sortOrder: [KeyPathComparator<Device>] = [KeyPathComparator(\Device.ipSortKey)]
 
@@ -89,7 +90,6 @@ struct DeviceListView: View {
             }
             .width(min: 60, ideal: 70)
         }
-        .searchable(text: $search, placement: .toolbar, prompt: "Hledat zařízení")
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
                 Picker("Filtr", selection: $filter) {
