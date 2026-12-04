@@ -75,14 +75,15 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.networker.mac
         PRODUCT_NAME: Networker
-        # Jen pro osobní použití: bez sandboxu, podepsáno vývojovým certifikátem
-        # (stabilní podpis = macOS si pamatuje povolení „Lokální síť“ mezi buildy).
+        # Bez sandboxu (raw ICMP, sysctl ARP, dns-sd subprocess). Vývoj se podepisuje certifikátem
+        # Apple Development (stabilní podpis = macOS si pamatuje povolení „Lokální síť“ mezi buildy),
+        # release Developer ID + notarizace (scripts/release.sh) – ta vyžaduje hardened runtime.
         # Entitlement Network Topology Observation vyžaduje provisioning profil → automatické podepisování.
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: Apple Development
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/Networker/Networker.entitlements
         ENABLE_APP_SANDBOX: NO
-        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         COMBINE_HIDPI_IMAGES: YES

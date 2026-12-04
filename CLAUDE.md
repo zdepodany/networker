@@ -12,6 +12,7 @@ Od prosince 2026 používáme [Conventional Commits](https://www.conventionalcom
 
 ```sh
 scripts/rebuild.sh                          # xcodegen + podepsaný Debug build + restart běžící appky (hlavní cesta)
+scripts/release.sh                          # Release build podepsaný Developer ID, notarizovaný .dmg
 cd Packages/NetworkerCore && swift test     # testy jádra (Swift Testing, ne XCTest)
 swift test --filter ParsingTests            # jedna sada; konkrétní test: --filter "ParsingTests/ipv4RoundTrip"
 python3 -I scripts/update_device_data.py    # přegeneruje Resources/oui.tsv a apple-models.tsv
@@ -30,7 +31,7 @@ Ruční build: `xcodegen generate && xcodebuild -project Networker.xcodeproj -sc
 - Povolení polohy je potřeba jen kvůli BSSID připojeného Wi-Fi AP (`LocationAuthorizer`, `WiFiScanner`).
 - `DNSServiceQueryRecord` v appce selže s -65555 (NoAuth) i s typem v `NSBonjourServices` – TXT záznamy `_device-info` se proto čtou přes `/usr/bin/dns-sd` subprocess (`Shell.run`).
 - Stejně tak `NWBrowser` pro `_matterc._udp` (Matter v režimu párování) v appce skončí NoAuth – prochází se přes `dns-sd -B`, hostname a TXT přes `dns-sd -L` (`BonjourDiscovery.commissionableType`). V terminálu/CLI `NWBrowser` funguje, takže to jde ověřit jen v appce (log: `DNSServiceBrowse failed: NoAuth`).
-- Aplikace je bez sandboxu a bez hardened runtime (jen osobní použití).
+- Aplikace je bez sandboxu, ale s hardened runtime (nutný pro notarizaci). Release: `scripts/release.sh` (Developer ID → notarizace → `.dmg` v `build/release/`). Potřebuje certifikát Developer ID Application a notarytool profil `networker-notary`.
 
 ## Architektura
 
