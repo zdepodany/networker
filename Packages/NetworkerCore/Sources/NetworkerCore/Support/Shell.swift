@@ -1,7 +1,7 @@
 #if os(macOS)
 import Foundation
 
-/// Spuštění systémového nástroje a vrácení stdout. Používá se jen pro read-only příkazy (`arp`, `route`).
+/// Spuštění systémového nástroje a vrácení stdout. Používá se jen pro read-only příkazy (`route`, `traceroute`, `dns-sd`).
 enum Shell {
     static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 5) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in

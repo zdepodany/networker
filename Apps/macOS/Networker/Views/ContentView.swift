@@ -241,7 +241,11 @@ private struct NetworkSummaryCard: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .help("V důvěryhodné síti dostaneš upozornění, když se objeví nové zařízení. Skenuje se ve všech sítích.")
+                .help("Ve tvé síti Networker skenuje automaticky každé 2 minuty a upozorní na nová zařízení. V ostatních sítích skenuje jen na požádání.")
+                if model.isAutoScanPaused {
+                    Label("Automatické skenování je vypnuté – skenuje se jen ručně.", systemImage: "pause.circle")
+                        .foregroundStyle(.secondary)
+                }
             } else if model.isDisconnected {
                 Label("Nejsi připojený k žádné síti", systemImage: "wifi.slash")
                     .foregroundStyle(.secondary)

@@ -182,7 +182,11 @@ struct TopologyView: View {
         ContentUnavailableView {
             Label(model.isScanning ? "Prohledávám síť…" : "Zatím žádná zařízení", systemImage: "point.3.connected.trianglepath.dotted")
         } description: {
-            Text("Networker projde celou lokální síť a zobrazí všechno, co v ní najde.")
+            if model.isAutoScanPaused {
+                Text("Tahle síť není označená jako „Moje síť“, proto se neskenuje automaticky. Skenuj jen sítě, ve kterých na to máš svolení.")
+            } else {
+                Text("Networker projde celou lokální síť a zobrazí všechno, co v ní najde.")
+            }
         } actions: {
             if model.isScanning {
                 ProgressView()

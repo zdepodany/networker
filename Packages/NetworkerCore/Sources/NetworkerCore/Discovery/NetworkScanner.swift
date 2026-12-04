@@ -30,6 +30,17 @@ public actor NetworkScanner {
 
     public init() {}
 
+    /// Zjistí aktuální síť a její klíč bez odeslání jediného paketu: rozhraní a bránu z routovací
+    /// tabulky, MAC brány z ARP cache. Podle klíče se rozhoduje, jestli smí běžet automatický sken.
+    public static func identifyNetwork() async -> (network: LocalNetworkInfo, key: String)? {
+        guard let network = await LocalNetwork.current() else { return nil }
+        var gatewayMAC: MACAddress?
+        if let gateway = network.gateway {
+            gatewayMAC = await ARPTable.read().first { $0.ip == gateway }?.mac
+        }
+        return (network, DeviceStore.networkKey(network: network, gatewayMAC: gatewayMAC))
+    }
+
     public func scan(progress: @escaping @Sendable (ScanPhase) -> Void = { _ in }) async -> ScanResult? {
         let startedAt = Date()
         progress(.preparing)

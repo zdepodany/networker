@@ -48,12 +48,17 @@ final class AppModel {
         didSet { UserDefaults.standard.set(liveWiFiInterval.rawValue, forKey: "nearby.scanInterval") }
     }
 
-    /// Sítě, ve kterých chceme upozornění na nová zařízení (klíč = MAC brány).
+    /// Sítě označené jako „Moje síť“ (klíč = MAC brány): jen v nich se skenuje automaticky
+    /// a upozorňuje na nová zařízení. V cizích sítích (práce, kavárna) se skenuje jen na požádání –
+    /// ping sweep a sondy webových rozhraní by tam mohly porušit pravidla sítě nebo spustit IDS.
     private(set) var trustedNetworks: Set<String>
 
     var isCurrentNetworkTrusted: Bool {
         networkKey.map { trustedNetworks.contains($0) } ?? false
     }
+
+    /// Aktuální síť není „Moje síť“ → automatické skeny jsou vypnuté, skenuje se jen ručně.
+    var isAutoScanPaused: Bool { network != nil && !isCurrentNetworkTrusted }
 
     /// Interval automatického skenování.
     var autoScanInterval: Duration = .seconds(120)
@@ -62,8 +67,9 @@ final class AppModel {
     @ObservationIgnored private var autoScanTask: Task<Void, Never>?
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var started = false
-    /// Během skenu přišla změna sítě → po dokončení skenujeme znovu.
-    @ObservationIgnored private var rescanRequested = false
+    /// Během skenu přišel další požadavek → po dokončení skenujeme znovu
+    /// (ručně, pokud aspoň jeden z čekajících požadavků byl ruční).
+    @ObservationIgnored private var pendingRescanIsAutomatic: Bool?
 
     init() {
         do {
@@ -103,6 +109,8 @@ final class AppModel {
         guard let networkKey else { return }
         if trusted { trustedNetworks.insert(networkKey) } else { trustedNetworks.remove(networkKey) }
         UserDefaults.standard.set(Array(trustedNetworks), forKey: "trustedNetworks")
+        // Nově označená síť se rovnou proskenuje, ať není mapa prázdná až do dalšího cyklu.
+        if trusted { Task { await scan(automatic: true) } }
     }
 
     func start() {
@@ -118,25 +126,47 @@ final class AppModel {
         startPathMonitor()
         autoScanTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.scan()
+                await self?.scan(automatic: true)
                 guard let interval = self?.autoScanInterval else { return }
                 try? await Task.sleep(for: interval)
             }
         }
     }
 
-    func scan() async {
+    /// Sken sítě. Automatický sken (časovač, změna sítě) proběhne jen v síti označené jako „Moje síť“;
+    /// jinde se jen zjistí, o jakou síť jde, a čeká se na ruční sken.
+    func scan(automatic: Bool = false) async {
         guard !isScanning else {
-            rescanRequested = true
+            pendingRescanIsAutomatic = automatic && (pendingRescanIsAutomatic ?? true)
             return
         }
         isScanning = true
         defer {
             isScanning = false
             scanPhase = nil
-            if rescanRequested {
-                rescanRequested = false
-                Task { await scan() }
+            if let automatic = pendingRescanIsAutomatic {
+                pendingRescanIsAutomatic = nil
+                Task { await scan(automatic: automatic) }
+            }
+        }
+
+        if automatic {
+            // Levné zjištění sítě bez jediného odeslaného paketu.
+            guard let identity = await NetworkScanner.identifyNetwork() else {
+                handleDisconnected()
+                return
+            }
+            // Úplně první síť, kterou aplikace kdy viděla, je skoro jistě domácí → „Moje síť“.
+            if trustedNetworks.isEmpty, UserDefaults.standard.object(forKey: "trustedNetworks") == nil {
+                trustedNetworks = [identity.key]
+                UserDefaults.standard.set([identity.key], forKey: "trustedNetworks")
+            }
+            guard trustedNetworks.contains(identity.key) else {
+                switchNetwork(to: identity.network, key: identity.key)
+                upstreamHops = []
+                lastTrace = nil
+                Task { await refreshWiFi() }
+                return
             }
         }
 
@@ -146,39 +176,16 @@ final class AppModel {
         let context = container.mainContext
 
         guard let result else {
-            // Bez připojení: zařízení poslední sítě už nevidíme.
-            if let networkKey { DeviceStore.markNetworkOffline(networkKey, in: context) }
-            network = nil
-            upstreamHops = []
-            lastTrace = nil
-            isDisconnected = true
-            monitor.gateway = nil
-            monitor.networkKey = nil
+            handleDisconnected()
             return
         }
 
         let newKey = DeviceStore.networkKey(for: result)
-        if let previous = networkKey, previous != newKey {
-            // Přešli jsme do jiné sítě – zařízení té předchozí označíme jako offline.
-            DeviceStore.markNetworkOffline(previous, in: context)
-        }
-
         // První sken dané sítě je „seznamovací“ – všechno je nové, upozorňovat nemá smysl.
         let isFirstScanOfNetwork = DeviceStore.deviceCount(in: newKey, context: context) == 0
-        // Úplně první síť, kterou aplikace kdy viděla, je skoro jistě domácí → důvěryhodná.
-        if trustedNetworks.isEmpty, UserDefaults.standard.object(forKey: "trustedNetworks") == nil {
-            trustedNetworks = [newKey]
-            UserDefaults.standard.set([newKey], forKey: "trustedNetworks")
-        }
 
         let summary = DeviceStore.apply(result, to: context)
-
-        network = result.network
-        networkKey = newKey
-        isDisconnected = false
-        UserDefaults.standard.set(newKey, forKey: "lastNetworkKey")
-        monitor.gateway = result.network.gateway
-        monitor.networkKey = newKey
+        switchNetwork(to: result.network, key: newKey)
         lastScan = result.finishedAt
         // Jen tento Mac + router = skoro jistě chybí oprávnění „Lokální síť“.
         lastScanFoundNothing = result.hosts.filter { !$0.isThisDevice && !$0.isGateway }.isEmpty
@@ -189,6 +196,31 @@ final class AppModel {
         if !isFirstScanOfNetwork, trustedNetworks.contains(newKey) {
             notifyAboutNewDevices(summary.newDeviceIDs, context: context)
         }
+    }
+
+    /// Bez připojení: zařízení poslední sítě už nevidíme.
+    private func handleDisconnected() {
+        if let networkKey { DeviceStore.markNetworkOffline(networkKey, in: container.mainContext) }
+        network = nil
+        upstreamHops = []
+        lastTrace = nil
+        isDisconnected = true
+        monitor.gateway = nil
+        monitor.networkKey = nil
+    }
+
+    private func switchNetwork(to network: LocalNetworkInfo, key: String) {
+        if let previous = networkKey, previous != key {
+            // Přešli jsme do jiné sítě – zařízení té předchozí označíme jako offline.
+            DeviceStore.markNetworkOffline(previous, in: container.mainContext)
+            lastScanFoundNothing = false
+        }
+        self.network = network
+        networkKey = key
+        isDisconnected = false
+        UserDefaults.standard.set(key, forKey: "lastNetworkKey")
+        monitor.gateway = network.gateway
+        monitor.networkKey = key
     }
 
     /// Trasa ven se mění zřídka – stačí po změně sítě a pak jednou za 10 minut.
@@ -317,7 +349,7 @@ final class AppModel {
         // Po změně sítě (jiná Wi-Fi, kabel, odpojení…) chvilku počkáme na DHCP a přeskenujeme.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(signature.satisfied ? 3 : 1))
-            await self?.scan()
+            await self?.scan(automatic: true)
         }
     }
 

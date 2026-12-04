@@ -307,11 +307,13 @@ public enum DeviceStore {
     }
 
     public static func networkKey(for result: ScanResult) -> String {
-        if let gateway = result.network.gateway,
-           let mac = result.hosts.first(where: { $0.ip == gateway })?.mac {
-            return mac.description
-        }
-        return result.network.subnet.description
+        let gatewayMAC = result.network.gateway.flatMap { gateway in result.hosts.first { $0.ip == gateway }?.mac }
+        return networkKey(network: result.network, gatewayMAC: gatewayMAC)
+    }
+
+    /// Klíč sítě = MAC brány; dokud ji neznáme, dočasně podsíť.
+    nonisolated public static func networkKey(network: LocalNetworkInfo, gatewayMAC: MACAddress?) -> String {
+        gatewayMAC?.description ?? network.subnet.description
     }
 
     static func clientKey(mac: String, ip: IPv4) -> String { "\(mac)|\(ip)" }
