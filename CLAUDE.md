@@ -2,7 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Networker je osobní monitor domácí sítě pro macOS (později i iOS): mapa zařízení, jejich identifikace, historie připojení a monitoring internetu. Kód, komentáře, UI texty i commit zprávy jsou česky (commity ve stylu `Oblast: popis`, např. `Verze OS: Apple zařízení a Samsung TV`).
+Networker je osobní monitor domácí sítě pro macOS (později i iOS): mapa zařízení, jejich identifikace, historie připojení a monitoring internetu. Kód, komentáře a UI texty jsou česky. `README.md` je anglicky.
+
+## Commity
+
+Od prosince 2026 používáme [Conventional Commits](https://www.conventionalcommits.org/) psané **anglicky**: `typ(scope): popis` v rozkazovacím způsobu, malým písmenem, bez tečky na konci. Typy: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `chore`. Scope je volitelný a označuje oblast (`scan`, `matter`, `wifi`, `speedtest`, `ui` …), např. `feat(wifi): show signal history for nearby networks`. Starší commity jsou česky ve stylu `Oblast: popis`.
 
 ## Příkazy
 
@@ -33,7 +37,7 @@ Ruční build: `xcodegen generate && xcodebuild -project Networker.xcodeproj -sc
 Dvě části: Swift package `Packages/NetworkerCore` (veškerá logika, sdílená pro macOS/iOS) a tenká SwiftUI appka `Apps/macOS/Networker`.
 
 **Tok jednoho skenu:**
-1. `AppModel` (`@MainActor @Observable`) plánuje automatické skeny (každých 120 s + při změně sítě přes `NWPathMonitor`), drží `InternetMonitor` a `SpeedTester` a vlastní SwiftData `ModelContainer`.
+1. `AppModel` (`@MainActor @Observable`) plánuje automatické skeny (každých 120 s + při změně sítě přes `NWPathMonitor`), drží `InternetMonitor` a `SpeedTester` a vlastní SwiftData `ModelContainer`. Automatický sken proběhne **jen v síti označené jako „Moje síť“** (`trustedNetworks`, první viděná síť se označí sama). Jinak se přes `NetworkScanner.identifyNetwork()` jen pasivně zjistí síť (route + ARP, žádné pakety) a skenuje se jen ručně. Ping sweep a HTTP sondy v cizí síti by mohly porušit její pravidla nebo spustit IDS.
 2. `NetworkScanner` (actor) orchestruje: souběžně ICMP ping sweep, Bonjour a SSDP/UPnP → pak čtení ARP, reverse DNS, detekce extenderů, výrobce podle OUI. Výsledek je `ScanResult` s hodnotovými `DiscoveredHost`. Velké sítě se skenují jen v /22 kolem vlastní adresy.
 3. `DeviceStore.apply` sloučí `ScanResult` do perzistentních `Device` / `PresenceEvent` (SwiftData) a vrátí `ApplySummary` (nová / online / offline zařízení → notifikace). Offline až po `offlineAfterMissedScans` vynechaných skenech.
 4. `DeviceClassifier` odvozuje `DeviceKind` z vendoru, Bonjour služeb, UPnP a hostname; `OSVersion` odhaduje verzi OS (TXT záznamy, verze AirPlay/Rapport, Samsung `ProductCap`).
