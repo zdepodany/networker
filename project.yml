@@ -30,8 +30,10 @@ targets:
       path: Apps/macOS/Networker/Info.plist
       properties:
         CFBundleDisplayName: Networker
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.utilities
-        NSHumanReadableCopyright: ""
+        NSHumanReadableCopyright: © 2026 Zdenek Podany. MIT License.
         # Polohu nečteme – macOS bez tohoto povolení skrývá identifikátor Wi-Fi access pointu (BSSID).
         NSLocationWhenInUseUsageDescription: Networker potřebuje povolení polohy, aby zjistil, ke kterému Wi-Fi access pointu je Mac připojený. Polohu samotnou nečte ani neukládá.
         NSLocationUsageDescription: Networker potřebuje povolení polohy, aby zjistil, ke kterému Wi-Fi access pointu je Mac připojený. Polohu samotnou nečte ani neukládá.
