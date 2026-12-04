@@ -4,6 +4,10 @@ A native macOS app for keeping an eye on your home network. It maps every device
 
 > The UI is currently in Czech. An iOS version is planned and will share the same core package.
 
+## Download
+
+Grab the latest signed and notarized build from [Releases](https://github.com/zdepodany/networker/releases/latest). It requires macOS 15 or later.
+
 ## Features
 
 - **Network map:** an interactive topology of the router, Wi-Fi extenders, access points and Thread border routers with their devices. You can drag nodes to arrange them.
